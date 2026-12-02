@@ -289,6 +289,22 @@
   }
 }
 
+/* Wide tables: a slim horizontal scroll bar (only when the table overflows), so it's clear there's more to the right. */
+@utility pm-scroll-x {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-placeholder) 55%, transparent) transparent;
+  &::-webkit-scrollbar {
+    height: 8px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--color-placeholder) 55%, transparent);
+    border-radius: 999px;
+  }
+}
+
 /* Frosted glass surfaces used by drawers, menus, toasts and the login card. */
 @utility glass {
   background: light-dark(rgba(244, 244, 244, 0.62), rgba(28, 31, 36, 0.72));

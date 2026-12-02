@@ -17,7 +17,8 @@ import { useAction } from "../ui/toast";
 import { useDeepLink, useFreshRow } from "../ui/use-deep-link";
 import { BdDrawer } from "./bd-drawer";
 
-const COLUMNS = "150px 150px 110px minmax(170px,1fr) 150px 140px 200px 120px 140px 120px 300px";
+// Sized so the whole row fits a full-HD screen (1,704 px with gaps); narrower screens scroll sideways.
+const COLUMNS = "140px 140px 100px minmax(150px,1fr) 140px 130px 180px 110px 130px 100px 240px";
 const TYPE_LABEL = Object.fromEntries(MEETING_TYPES.map((t) => [t.value, t.label]));
 const MODE_LABEL = Object.fromEntries(MEETING_MODES.map((m) => [m.value, m.label]));
 
@@ -60,7 +61,7 @@ export function BdScreen({ rows, users, me, today, canSeeContacts }: BdScreenPro
       {rows.length === 0 ? (
         <EmptyState className="rounded-card bg-card">No meetings yet. Log the first one with New Meeting.</EmptyState>
       ) : (
-        <RowTable label="Business development meetings" minWidth={1960} columns={COLUMNS}>
+        <RowTable label="Business development meetings" minWidth={1704} columns={COLUMNS}>
           <RowHead>
             <HeadCell>Broker Name</HeadCell>
             <HeadCell>Secondary Broker</HeadCell>
