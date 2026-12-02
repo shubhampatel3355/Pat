@@ -1,13 +1,21 @@
+import { gridMinWidth } from "@/lib/grid-width";
 import { cn } from "./cn";
+
+/** Rows' column gap (gap-3) and side padding (px-3 on each side), for working out the table's minimum width. */
+const COLUMN_GAP = 12;
+const ROW_PADDING = 24;
 
 /**
  * The prototype's list pattern: a tray (`card`, radius 24, padding 8) holding a header row and
  * row cards (`surface`, radius 16, min-height 56) on a shared CSS grid template.
+ * The table is never narrower than its columns need (so the last column can't spill out of the
+ * rows); `minWidth` can ask for more, to give flexible columns room before it scrolls.
  */
-export function RowTable({ minWidth, columns, label, children, className }: { minWidth: number; columns: string; label: string; children: React.ReactNode; className?: string }) {
+export function RowTable({ minWidth = 0, columns, label, children, className }: { minWidth?: number; columns: string; label: string; children: React.ReactNode; className?: string }) {
+  const width = Math.max(minWidth, gridMinWidth(columns, COLUMN_GAP, ROW_PADDING));
   return (
     <div className={cn("pm-scroll-x relative overflow-x-auto rounded-card bg-card p-2", className)}>
-      <div role="table" aria-label={label} className="flex flex-col gap-1" style={{ minWidth, ["--cols" as string]: columns }}>
+      <div role="table" aria-label={label} className="flex flex-col gap-1" style={{ minWidth: width, ["--cols" as string]: columns }}>
         {children}
       </div>
     </div>

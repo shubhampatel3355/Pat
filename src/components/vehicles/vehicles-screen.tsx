@@ -19,7 +19,8 @@ import { ChoiceChips } from "../ui/segmented";
 import { useAction } from "../ui/toast";
 import { useDeepLink, useFreshRow } from "../ui/use-deep-link";
 
-const COLUMNS = "56px minmax(180px,1.2fr) 170px 120px 120px 90px minmax(200px,1.4fr) 130px 120px 200px";
+// Fits a 1,440 px wide window without scrolling (1,316 px with gaps): wide enough for "Complete" + "Cancel" at the end.
+const COLUMNS = "44px minmax(170px,1.2fr) minmax(130px,1fr) 90px 100px 80px minmax(180px,1.4fr) 120px 110px 160px";
 
 interface VehiclesScreenProps {
   rows: CabRowDto[];
@@ -182,7 +183,7 @@ export function VehiclesScreen({ rows, stats, people, places, me, today, default
       {rows.length === 0 ? (
         <EmptyState className="rounded-card bg-card">No bookings yet. Book the first cab above.</EmptyState>
       ) : (
-        <RowTable label="Cab bookings" minWidth={1480} columns={COLUMNS}>
+        <RowTable label="Cab bookings" columns={COLUMNS}>
           <RowHead>
             <HeadCell>Sl. No.</HeadCell>
             <HeadCell>Booked by</HeadCell>
