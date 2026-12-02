@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { whatsappNumber } from "@/lib/whatsapp";
 
 /**
  * Runtime environment, validated once on first access (and eagerly at server boot from
@@ -80,6 +81,11 @@ const schema = z
     COMPANY_SAC_CODE: z.string().regex(/^\d{4,8}$/).default("9972"),
     COMPANY_SIGNATORY_NAME: z.string().default("Pat Michaels"),
     COMPANY_SIGNATORY_TITLE: z.string().default("Designated Partner"),
+    /** Booking a cab opens WhatsApp with the details typed in, addressed to this number (the cab desk). Empty turns it off. */
+    CAB_WHATSAPP_NUMBER: z
+      .string()
+      .default("+91 96204 57017")
+      .refine((v) => !v.trim() || whatsappNumber(v) !== null, "CAB_WHATSAPP_NUMBER must be a phone number, e.g. +91 96204 57017 (or empty to turn it off)"),
 
     CHROMIUM_PATH: optionalString,
     CLAMAV_HOST: optionalString,

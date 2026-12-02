@@ -23,6 +23,7 @@ export interface CabRowDto {
 
 export interface PersonOption {
   id: string;
+  name: string;
   label: string;
 }
 
@@ -70,7 +71,7 @@ export async function cabStats(today = isoDateIST()) {
 /** Everyone who can be booked for, as "Name · Title". */
 export async function bookingPeople(): Promise<PersonOption[]> {
   const users = await db.user.findMany({ where: { active: true, deletedAt: null }, orderBy: [{ role: "asc" }, { name: "asc" }], select: { id: true, name: true, role: true, title: true } });
-  return users.map((u) => ({ id: u.id, label: `${u.name} · ${roleLabel(u)}` }));
+  return users.map((u) => ({ id: u.id, name: u.name, label: `${u.name} · ${roleLabel(u)}` }));
 }
 
 /** Quick-fill chips: the office, the airport, then the most-used recent pick-up point. */

@@ -1,10 +1,11 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { CarType } from "@/generated/prisma/enums";
 import { CAB_STATUS, CAR_TYPES } from "@/lib/constants";
 import { formatDate, formatTime12 } from "@/lib/dates";
+import { cabBookingMessage, whatsappLink } from "@/lib/whatsapp";
 import { bookCabAction, setCabStatusAction } from "@/server/actions/vehicles";
 import type { CabRowDto, PersonOption } from "@/server/services/vehicles";
 import { Avatar, EmptyState, StatusPill } from "../ui/bits";
@@ -29,25 +30,37 @@ interface VehiclesScreenProps {
   today: string;
   /** Next sensible pick-up (computed on the server so the first render matches). */
   defaultPickup: { date: string; time: string };
+  /** The cab desk's WhatsApp: a booking opens a chat with the details typed in. Null when turned off. */
+  whatsapp: { number: string; company: string } | null;
 }
 
-export function VehiclesScreen({ rows, stats, people, places, me, today, defaultPickup }: VehiclesScreenProps) {
+export function VehiclesScreen({ rows, stats, people, places, me, today, defaultPickup, whatsapp }: VehiclesScreenProps) {
   const params = useSearchParams();
   const blank = { carType: "SEDAN" as CarType, clientName: "", pickupDate: defaultPickup.date, pickupTime: defaultPickup.time, pickupLocation: "", bookedForId: me };
   const [form, setForm] = useState(blank);
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useFreshRow(params.get("focus"));
   const [cancelling, setCancelling] = useState<CabRowDto | null>(null);
+  // The WhatsApp chat for the booking being saved: its tab (already open) and where to point it once the booking is in.
+  const pendingChat = useRef<{ tab: Window | null; link: string } | null>(null);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
     setError(null);
   };
   const book = useAction(bookCabAction, {
     onSuccess: (r) => {
+      const chat = pendingChat.current;
+      pendingChat.current = null;
+      if (chat?.tab) chat.tab.location.href = chat.link;
+      else if (chat) window.open(chat.link, "_blank", "noopener");
       setForm((f) => ({ ...f, clientName: "", pickupLocation: "" }));
       setFresh(r.data?.id ?? null);
     },
-    onError: (r) => setError(r.error),
+    onError: (r) => {
+      pendingChat.current?.tab?.close();
+      pendingChat.current = null;
+      setError(r.error);
+    },
   });
   const status = useAction(setCabStatusAction, { onSuccess: () => setCancelling(null) });
 
@@ -59,6 +72,16 @@ export function VehiclesScreen({ rows, stats, people, places, me, today, default
     if (form.pickupDate < today) return setError("Pick today or a later date");
     if (!form.pickupTime) return setError("Pick a time");
     if (form.pickupLocation.trim().length < 3) return setError("Enter the pick-up location");
+    if (whatsapp) {
+      // WhatsApp Web on a computer, the WhatsApp app on a phone. The tab is opened now, while this still counts as the
+      // click (browsers block tabs opened after waiting for the server), and pointed at the chat once the booking is saved.
+      const on = window.matchMedia("(pointer: coarse)").matches ? "app" : "web";
+      const passenger = people.find((p) => p.id === form.bookedForId)?.name ?? "";
+      const link = whatsappLink(whatsapp.number, cabBookingMessage({ company: whatsapp.company, ...form, passenger }), on);
+      const tab = window.open("about:blank", "_blank");
+      if (tab) tab.opener = null;
+      pendingChat.current = { tab, link };
+    }
     void book.run(form);
   };
 
