@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { FIELD, FormError, LABEL } from "@/components/ui/field";
+import { PasswordField } from "@/components/ui/password-field";
 import { changePasswordAction, forgotPasswordAction, setPasswordAction } from "@/server/actions/auth";
 
 function PasswordInput({ label, value, onChange, autoComplete, placeholder }: { label: string; value: string; onChange: (v: string) => void; autoComplete: string; placeholder?: string }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className={LABEL}>{label}</span>
-      <input type="password" autoComplete={autoComplete} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={FIELD} />
+      <PasswordField autoComplete={autoComplete} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
 }

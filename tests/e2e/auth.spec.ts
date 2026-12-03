@@ -42,7 +42,7 @@ test("signed-out visitors are sent to sign in and come back", async ({ page }) =
   await page.goto("/finance");
   await expect(page).toHaveURL(/\/login\?next=%2Ffinance$/);
   await page.getByLabel("Work email").fill(E2E.admin.email);
-  await page.getByLabel("Password").fill(E2E.admin.password);
+  await page.getByLabel("Password", { exact: true }).fill(E2E.admin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/finance$/);
 });

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Toggle } from "@/components/ui/bits";
 import { Button } from "@/components/ui/button";
 import { FIELD, FormError, inputClass, LABEL } from "@/components/ui/field";
+import { PasswordField } from "@/components/ui/password-field";
 import { googleLoginAction, loginAction } from "@/server/actions/auth";
 import { AuthHeading } from "../auth-heading";
 
@@ -94,8 +95,7 @@ export function LoginForm({ googleEnabled, notice, next = "/dashboard" }: { goog
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Password</span>
-          <input
-            type="password"
+          <PasswordField
             name="password"
             autoComplete="current-password"
             value={password}
@@ -104,7 +104,6 @@ export function LoginForm({ googleEnabled, notice, next = "/dashboard" }: { goog
               setError(null);
             }}
             placeholder="At least 10 characters"
-            className={FIELD}
           />
         </label>
         {error && (
