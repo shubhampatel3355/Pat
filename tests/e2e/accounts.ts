@@ -8,6 +8,8 @@ export const E2E = {
     // Must pass the app's password rules (no "password", no email name).
     newPassword: "Brigade-Road-Sunset-81",
   },
+  // The second owner stays on a fixed password, for specs that act as an owner without the first-sign-in flow.
+  partner: { email: "arjun@patmichaels.in", password: demoPassword },
   admin: { email: "anita@patmichaels.in", password: demoPassword },
   employee: { email: "neha@patmichaels.in", password: demoPassword },
 };

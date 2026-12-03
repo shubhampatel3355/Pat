@@ -20,11 +20,17 @@ if (process.env.NODE_ENV === "production" || !/_(test|e2e)$/.test(dbName)) {
 async function main() {
   const prisma = createSeedClient();
   try {
+    // Every run starts from the default permissions (the seed puts the default rows back).
+    await prisma.$executeRaw`DELETE FROM permissions`;
     await seedDemo(prisma, () => {});
     // The owner starts every run on a temporary password, so the first-sign-in spec is repeatable.
     await prisma.user.update({
       where: { email: E2E.owner.email },
       data: { passwordHash: await hash(E2E.owner.tempPassword, ARGON2_OPTIONS), mustChangePassword: true, sessionVersion: { increment: 1 } },
+    });
+    await prisma.user.update({
+      where: { email: E2E.partner.email },
+      data: { passwordHash: await hash(E2E.partner.password, ARGON2_OPTIONS), mustChangePassword: false, active: true, sessionVersion: { increment: 1 } },
     });
     await prisma.$executeRaw`DELETE FROM rate_limits WHERE key LIKE 'login:%'`;
     console.log(`E2E database ${dbName} ready`);
