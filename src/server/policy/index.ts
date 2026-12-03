@@ -85,15 +85,19 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
     case "task": {
       const mine = involved(u, r.assigneeId, r.createdById);
       if (action === "create") return true;
-      if (action === "view" || action === "update") return has(u, "tasks.view_all") || mine || (r.assigneeId === undefined && r.createdById === undefined);
-      if (action === "delete") return has(u, "tasks.view_all") || involved(u, r.createdById);
+      const typeLevel = r.assigneeId === undefined && r.createdById === undefined;
+      if (action === "view") return has(u, "tasks.view_all") || mine || typeLevel;
+      if (action === "update") return has(u, "tasks.edit_all") || mine || typeLevel;
+      if (action === "delete") return has(u, "tasks.edit_all") || involved(u, r.createdById);
       return false;
     }
 
     case "followup": {
       const mine = involved(u, r.ownerId, r.createdById);
       if (action === "create") return true;
-      if (action === "view" || action === "update" || action === "delete") return has(u, "tasks.view_all") || mine || (r.ownerId === undefined && r.createdById === undefined);
+      const typeLevel = r.ownerId === undefined && r.createdById === undefined;
+      if (action === "view") return has(u, "tasks.view_all") || mine || typeLevel;
+      if (action === "update" || action === "delete") return has(u, "tasks.edit_all") || mine || typeLevel;
       return false;
     }
 
@@ -104,8 +108,8 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
       const mine = involved(u, r.primaryBrokerId, r.secondaryBrokerId, r.createdById);
       if (action === "create") return true;
       if (action === "view") return has(u, "bd.view_all") || mine || r.primaryBrokerId === undefined;
-      if (action === "update") return has(u, "bd.view_all") || mine;
-      if (action === "delete") return has(u, "bd.view_all");
+      if (action === "update") return has(u, "bd.edit_all") || mine;
+      if (action === "delete") return has(u, "bd.edit_all");
       if (action === "view_contacts") return has(u, "bd.view_contacts");
       return false;
     }
@@ -139,8 +143,10 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
       if (action === "view") return has(u, "teams.view") || r.targetId === u.id;
       if (action === "create" || action === "update" || action === "delete") {
         if (!has(u, "teams.manage")) return false;
-        // Only owners create, change or remove owners.
-        return r.targetRole !== "OWNER";
+        // Only owners create, change or remove owners and admins (an admin may still edit their own details).
+        if (r.targetRole === "OWNER") return false;
+        if (r.targetRole === "ADMIN") return action === "update" && r.targetId === u.id;
+        return true;
       }
       return false;
 
@@ -150,9 +156,10 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
 
     case "vault": {
       const folderKey = r.folder === "PM_DOCUMENTS" ? "vault.pm" : r.folder === "CLIENT_DOCUMENTS" ? "vault.client" : null;
-      if (folderKey) return has(u, folderKey); // full access to the folder, or none
+      const deleteAllowed = r.uploadedById === undefined || r.uploadedById === u.id || has(u, "vault.delete_any");
+      if (folderKey) return has(u, folderKey) && (action !== "delete" || deleteAllowed);
       // Employee Documents: everyone may open the folder; files are limited to their own unless vault.employee_all.
-      if (has(u, "vault.employee_all")) return true;
+      if (has(u, "vault.employee_all")) return action !== "delete" || deleteAllowed;
       if (action === "view" && r.ownerUserId === undefined) return true; // folder listing (scoped)
       if (action === "create") return true; // uploads are stamped with the uploader as owner
       if (action === "delete") return involved(u, r.uploadedById) && r.ownerUserId === u.id;

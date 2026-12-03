@@ -4,7 +4,7 @@ import { refresh } from "./refresh";
 import { ok } from "@/lib/action-result";
 import { financialYear } from "@/lib/dates";
 import { formatCompactINR } from "@/lib/money";
-import { PERMISSION_DEFS, ROLE_LABELS } from "@/lib/permissions";
+import { dependentsOf, labelOf, PERMISSION_DEFS, requirementsOf, ROLE_LABELS } from "@/lib/permissions";
 import { permissionToggleSchema, targetsSchema } from "@/lib/schemas/settings";
 import { writeAudit } from "../audit";
 import { db } from "../db";
@@ -18,29 +18,36 @@ export const setPermissionAction = defineAction({
   authorize: (user) => isOwner(user),
   handler: async ({ user, input, meta }) => {
     const def = PERMISSION_DEFS.find((d) => d.key === input.key)!;
+    // Switching one on switches on what it needs; switching one off switches off what needs it.
+    const alongWith = input.allowed ? requirementsOf(input.key) : dependentsOf(input.key);
+    const keys = [input.key, ...alongWith];
+    const also = alongWith.length ? ` (and ${alongWith.map(labelOf).join(", ")})` : "";
     await db.$transaction(async (tx) => {
-      const before = await tx.permission.findUnique({ where: { role_key: { role: input.role, key: input.key } } });
-      await tx.permission.upsert({
-        where: { role_key: { role: input.role, key: input.key } },
-        update: { allowed: input.allowed, updatedById: user.id },
-        create: { role: input.role, key: input.key, allowed: input.allowed, updatedById: user.id },
-      });
+      const before = await tx.permission.findMany({ where: { role: input.role, key: { in: keys } } });
+      const wasAllowed = (key: string) => before.find((b) => b.key === key)?.allowed ?? PERMISSION_DEFS.find((d) => d.key === key)!.defaults[input.role];
+      for (const key of keys) {
+        await tx.permission.upsert({
+          where: { role_key: { role: input.role, key } },
+          update: { allowed: input.allowed, updatedById: user.id },
+          create: { role: input.role, key, allowed: input.allowed, updatedById: user.id },
+        });
+      }
       await writeAudit(tx, {
         actor: user,
         module: "Settings",
         action: "update",
-        text: `${user.name} ${input.allowed ? "gave" : "took away"} “${def.label}” ${input.allowed ? "to" : "from"} ${ROLE_LABELS[input.role]}s`,
+        text: `${user.name} ${input.allowed ? "gave" : "took away"} “${def.label}”${also} ${input.allowed ? "to" : "from"} ${ROLE_LABELS[input.role]}s`,
         entityType: "Permission",
         entityId: `${input.role}:${input.key}`,
-        before: before ? { allowed: before.allowed } : { allowed: def.defaults[input.role] },
-        after: { allowed: input.allowed },
+        before: Object.fromEntries(keys.map((k) => [k, wasAllowed(k)])),
+        after: Object.fromEntries(keys.map((k) => [k, input.allowed])),
         meta,
         visibility: "PRIVATE",
       });
     });
     invalidatePermissionCache();
     refresh();
-    return ok(`${def.label} ${input.allowed ? "on" : "off"} for ${ROLE_LABELS[input.role]}s`);
+    return ok(`${def.label} ${input.allowed ? "on" : "off"} for ${ROLE_LABELS[input.role]}s${also}`);
   },
 });
 

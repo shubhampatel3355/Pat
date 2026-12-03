@@ -52,9 +52,10 @@ function Form({ data, member }: { data: TeamsResponse; member?: Member }) {
     else setErrors(fieldErrors(res, member ? "data." : ""));
   }
 
+  // Only partners make admins and owners (an admin editing themselves still sees their own role).
   const roles: { value: Role; label: string }[] = [
     { value: "EMPLOYEE", label: "Employee" },
-    { value: "ADMIN", label: "Admin" },
+    ...(data.canMakeOwner || member?.role === "ADMIN" ? [{ value: "ADMIN" as const, label: "Admin" }] : []),
     ...(data.canMakeOwner ? [{ value: "OWNER" as const, label: "Owner" }] : []),
   ];
   return (

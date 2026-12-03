@@ -23,9 +23,12 @@ export interface FolderCardDto {
 
 const canOpenFolder = (user: SessionUser, key: FolderKey) => can(user, "view", { type: "vault", folder: key });
 
-/** Files of a folder the viewer may see: Employee Documents are limited to their own unless vault.employee_all. */
+/**
+ * Files of a folder the viewer may see: Employee Documents are limited to their own unless vault.employee_all,
+ * and invoice attachments (filed under Client Documents) need "View invoices".
+ */
 function fileScope(user: SessionUser, key: FolderKey): Prisma.FileWhereInput {
-  const base: Prisma.FileWhereInput = { deletedAt: null, folder: { key } };
+  const base: Prisma.FileWhereInput = { deletedAt: null, folder: { key }, ...(has(user, "invoices.view") ? {} : { invoiceId: null }) };
   return key === "EMPLOYEE_DOCUMENTS" && !has(user, "vault.employee_all") ? { ...base, ownerUserId: user.id } : base;
 }
 

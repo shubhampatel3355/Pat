@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PERMISSION_DEFS, type PermissionKey } from "@/lib/permissions";
 import { can, type SessionUser } from "@/server/policy";
+import { feedScope } from "@/server/policy/scopes";
 
 function user(role: SessionUser["role"], id = `${role.toLowerCase()}-1`): SessionUser {
   const perms = new Set<PermissionKey>(role === "EMPLOYEE" ? [] : PERMISSION_DEFS.filter((p) => p.defaults.ADMIN).map((p) => p.key));
@@ -68,5 +69,75 @@ describe("employees", () => {
     const promoted = { ...employee, perms: new Set<PermissionKey>(["finance.view", "bd.view_contacts"]) };
     expect(can(promoted, "view", { type: "finance" })).toBe(true);
     expect(can(promoted, "view_contacts", { type: "bd" })).toBe(true);
+  });
+});
+
+describe("view and edit are separate switches", () => {
+  const viewer = { ...employee, perms: new Set<PermissionKey>(["bd.view_all", "tasks.view_all"]) };
+  const editor = { ...employee, perms: new Set<PermissionKey>(["bd.view_all", "bd.edit_all", "tasks.view_all", "tasks.edit_all"]) };
+  const othersMeeting = { type: "bd" as const, primaryBrokerId: "other", secondaryBrokerId: null, createdById: "other" };
+  const othersTask = { type: "task" as const, assigneeId: "other", createdById: "other" };
+  const othersFollowUp = { type: "followup" as const, ownerId: "other", createdById: "other" };
+
+  it("viewing everyone's BD meetings doesn't allow changing or deleting them", () => {
+    expect(can(viewer, "view", othersMeeting)).toBe(true);
+    expect(can(viewer, "update", othersMeeting)).toBe(false);
+    expect(can(viewer, "delete", othersMeeting)).toBe(false);
+    expect(can(editor, "update", othersMeeting)).toBe(true);
+    expect(can(editor, "delete", othersMeeting)).toBe(true);
+  });
+  it("viewing everyone's tasks and follow-ups doesn't allow changing or deleting them", () => {
+    expect(can(viewer, "view", othersTask)).toBe(true);
+    expect(can(viewer, "update", othersTask)).toBe(false);
+    expect(can(viewer, "delete", othersTask)).toBe(false);
+    expect(can(viewer, "view", othersFollowUp)).toBe(true);
+    expect(can(viewer, "update", othersFollowUp)).toBe(false);
+    expect(can(viewer, "delete", othersFollowUp)).toBe(false);
+    expect(can(editor, "update", othersTask)).toBe(true);
+    expect(can(editor, "delete", othersTask)).toBe(true);
+    expect(can(editor, "delete", othersFollowUp)).toBe(true);
+  });
+  it("their own records stay editable either way", () => {
+    expect(can(employee, "update", { type: "task", assigneeId: "emp-1", createdById: "other" })).toBe(true);
+    expect(can(employee, "update", { type: "bd", primaryBrokerId: "emp-1", secondaryBrokerId: null, createdById: "other" })).toBe(true);
+  });
+});
+
+describe("managing the team", () => {
+  const manager = { ...employee, perms: new Set<PermissionKey>(["teams.view", "teams.manage"]) };
+  it("covers employees only: owners and admins are for partners", () => {
+    for (const u of [admin, manager]) {
+      expect(can(u, "create", { type: "team", targetRole: "EMPLOYEE" })).toBe(true);
+      expect(can(u, "update", { type: "team", targetRole: "EMPLOYEE", targetId: "someone" })).toBe(true);
+      expect(can(u, "create", { type: "team", targetRole: "ADMIN" })).toBe(false);
+      expect(can(u, "update", { type: "team", targetRole: "ADMIN", targetId: "another-admin" })).toBe(false);
+      expect(can(u, "delete", { type: "team", targetRole: "ADMIN", targetId: "another-admin" })).toBe(false);
+      expect(can(u, "create", { type: "team", targetRole: "OWNER" })).toBe(false);
+    }
+  });
+  it("lets an admin edit their own details", () => {
+    expect(can(admin, "update", { type: "team", targetRole: "ADMIN", targetId: admin.id })).toBe(true);
+  });
+});
+
+describe("documents", () => {
+  const clientDocs = { ...employee, perms: new Set<PermissionKey>(["vault.client"]) };
+  it("a folder switch opens the folder; deleting others' files is its own switch", () => {
+    expect(can(clientDocs, "view", { type: "vault", folder: "CLIENT_DOCUMENTS" })).toBe(true);
+    expect(can(clientDocs, "create", { type: "vault", folder: "CLIENT_DOCUMENTS" })).toBe(true);
+    expect(can(clientDocs, "delete", { type: "vault", folder: "CLIENT_DOCUMENTS", uploadedById: "emp-1" })).toBe(true);
+    expect(can(clientDocs, "delete", { type: "vault", folder: "CLIENT_DOCUMENTS", uploadedById: "other" })).toBe(false);
+    expect(can(admin, "delete", { type: "vault", folder: "CLIENT_DOCUMENTS", uploadedById: "other" })).toBe(true);
+  });
+});
+
+describe("the activity feed", () => {
+  const restricted = (where: ReturnType<typeof feedScope>) => (where.OR ?? []).find((c) => "module" in c) as { module: { in: string[] } } | undefined;
+  it("shows owners everything", () => expect(feedScope(owner)).toEqual({ feed: true }));
+  it("shows restricted activity only for modules the user may see in full", () => {
+    expect(restricted(feedScope(employee))).toBeUndefined();
+    expect(restricted(feedScope(admin))?.module.in.sort()).toEqual(["Business Development", "Tasks", "WIP"]);
+    const limitedAdmin = { ...admin, perms: new Set<PermissionKey>(["bd.view_all"]) };
+    expect(restricted(feedScope(limitedAdmin))?.module.in).toEqual(["Business Development"]);
   });
 });

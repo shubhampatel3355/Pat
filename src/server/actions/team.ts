@@ -11,7 +11,7 @@ import { db, type Tx } from "../db";
 import { inviteEmail } from "../email/templates";
 import { env } from "../env";
 import { enqueue, QUEUES } from "../queue";
-import { assertCan, can, has, isOwner, type SessionUser } from "../policy";
+import { assertCan, can, has, type SessionUser } from "../policy";
 import { defineAction, UserError } from "./define";
 
 async function sendInvite(tx: Tx, inviter: SessionUser, member: { id: string; name: string; email: string }) {
@@ -84,7 +84,9 @@ export const updateMemberAction = defineAction({
     const before = await db.user.findFirst({ where: { id: input.id, deletedAt: null } });
     if (!before) throw new UserError("This member no longer exists");
     assertCan(user, "update", { type: "team", targetRole: before.role, targetId: before.id });
-    if (input.data.role === "OWNER" && !isOwner(user)) throw new UserError("Only partners can make someone an owner");
+    if (input.data.role !== before.role && !can(user, "create", { type: "team", targetRole: input.data.role })) {
+      throw new UserError(`Only partners can make someone ${input.data.role === "OWNER" ? "an owner" : "an admin"}`, { role: "Ask a partner" });
+    }
     if (before.id === user.id && (input.data.role !== before.role || !input.active)) throw new UserError("You can't change your own access or deactivate yourself");
     if (input.data.email !== before.email) await assertEmailFree(input.data.email, before.id);
     await assertPartner(input.data.partnerId);

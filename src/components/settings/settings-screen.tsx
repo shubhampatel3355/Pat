@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { Role } from "@/generated/prisma/enums";
 import { formatDateTimeShort } from "@/lib/dates";
 import { formatCompactINR, paiseToInput, parseRupeesToPaise } from "@/lib/money";
+import { dependentsOf, requirementsOf } from "@/lib/permissions";
 import { saveTargetsAction, setPermissionAction } from "@/server/actions/settings";
 import type { AuditRowDto, InfoRow, IntegrationCard, RolesMatrix, TargetsView } from "@/server/services/settings";
 import { RupeeInput } from "../ui/amount-input";
@@ -211,7 +212,9 @@ export function RolesTab({ matrix, canEdit }: { matrix: RolesMatrix; canEdit: bo
   }
   const toggle = useAction(setPermissionAction, { onError: () => setOverrides({}) });
   const flip = (role: Exclude<Role, "OWNER">, key: string, next: boolean) => {
-    setOverrides((o) => ({ ...o, [`${role}:${key}`]: next }));
+    // The server switches linked permissions too (what this one needs, or what needs it): show them moving now.
+    const linked = [key, ...(next ? requirementsOf(key) : dependentsOf(key))];
+    setOverrides((o) => ({ ...o, ...Object.fromEntries(linked.map((k) => [`${role}:${k}`, next])) }));
     void toggle.run({ role, key, allowed: next });
   };
   const cols = "minmax(220px,1.6fr) repeat(3,minmax(110px,1fr))";

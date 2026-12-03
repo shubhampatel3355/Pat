@@ -3,7 +3,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { Role } from "@/generated/prisma/enums";
 import { financialYear, fyOfIso, isoDateIST, quarterBounds, type FinancialYear } from "@/lib/dates";
 import { toPaise } from "@/lib/money";
-import { PERMISSION_DEFS, type PermissionDef } from "@/lib/permissions";
+import { labelOf, PERMISSION_DEFS, requirementOf, type PermissionDef } from "@/lib/permissions";
 import { initialsOf } from "../auth/session";
 import { companyProfile } from "../company";
 import { db } from "../db";
@@ -98,7 +98,9 @@ export async function rolesMatrix(): Promise<RolesMatrix> {
   for (const def of PERMISSION_DEFS) {
     let g = groups.find((x) => x.group === def.group);
     if (!g) groups.push((g = { group: def.group, rows: [] }));
-    g.rows.push({ key: def.key, label: def.label, description: def.description, admin: admin.has(def.key), employee: employee.has(def.key) });
+    const needs = requirementOf(def.key);
+    const description = needs ? `${def.description} · needs ${labelOf(needs)}` : def.description;
+    g.rows.push({ key: def.key, label: def.label, description, admin: admin.has(def.key), employee: employee.has(def.key) });
   }
   return {
     roles: [

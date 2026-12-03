@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
-import { has, isAdminOrOwner, type SessionUser } from "./index";
+import type { PermissionKey } from "@/lib/permissions";
+import { has, isOwner, type SessionUser } from "./index";
 
 /**
  * Prisma `where` filters that mirror `can(user, "view", …)` for lists. Keep these and the
@@ -31,8 +32,20 @@ export function followUpScope(u: SessionUser): Prisma.FollowUpWhereInput {
   return { ...base, OR: [{ ownerId: u.id }, { createdById: u.id }] };
 }
 
+/** Restricted activity is shown to people who may see that whole module, not just their own records. */
+const FEED_MODULES: Record<string, PermissionKey> = { WIP: "wip.view_all", "Business Development": "bd.view_all", Tasks: "tasks.view_all" };
+
 /** Audit rows the user may see in the activity ticker. */
 export function feedScope(u: SessionUser): Prisma.AuditLogWhereInput {
-  if (isAdminOrOwner(u)) return { feed: true };
-  return { feed: true, OR: [{ visibility: "PUBLIC" }, { actorId: u.id }, { subjectUserIds: { has: u.id } }] };
+  if (isOwner(u)) return { feed: true };
+  const modules = Object.keys(FEED_MODULES).filter((m) => has(u, FEED_MODULES[m]!));
+  return {
+    feed: true,
+    OR: [
+      { visibility: "PUBLIC" },
+      { actorId: u.id },
+      { subjectUserIds: { has: u.id } },
+      ...(modules.length ? [{ visibility: "RESTRICTED" as const, module: { in: modules } }] : []),
+    ],
+  };
 }

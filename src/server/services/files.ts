@@ -32,15 +32,17 @@ interface FileAccessRow {
   invoiceId: string | null;
 }
 
+// Invoice attachments are filed under Client Documents but follow the invoice permissions, not the folder's.
 export function canViewFile(user: SessionUser, f: FileAccessRow): boolean {
-  if (f.invoiceId && has(user, "invoices.view")) return true;
+  if (f.invoiceId) return has(user, "invoices.view");
   if (f.folder) return can(user, "view", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId });
   return user.role === "OWNER" || user.role === "ADMIN";
 }
 
 export function canDeleteFile(user: SessionUser, f: FileAccessRow): boolean {
+  if (f.invoiceId) return has(user, "invoices.create");
   if (f.folder) return can(user, "delete", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId, uploadedById: f.uploadedById });
-  return f.invoiceId ? has(user, "invoices.create") : user.role === "OWNER";
+  return user.role === "OWNER";
 }
 
 /** A live (not deleted) file with its folder, or null for an unknown or malformed id. */

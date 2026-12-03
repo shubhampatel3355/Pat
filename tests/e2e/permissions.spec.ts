@@ -8,12 +8,16 @@ import { signIn, skipIntro } from "./helpers";
  * and only owners can flip the switches.
  */
 
-/** Back to the registry defaults: rows in `permissions` are the only thing that overrides them. */
+/**
+ * Back to the registry defaults (rows in `permissions` are the only thing that overrides them). Also clears the
+ * sign-in counters: this spec signs the same accounts in many times, and the specs after it sign in again.
+ */
 async function resetPermissions() {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
     await db.query("DELETE FROM permissions");
+    await db.query("DELETE FROM rate_limits WHERE key LIKE 'login:%'");
   } finally {
     await db.end();
   }
@@ -26,17 +30,21 @@ async function signedIn(browser: Browser, baseURL: string, who: { email: string;
   return page;
 }
 
-/** As an owner, set one of the Employee column's switches in Settings → Roles & permissions. */
-async function setForEmployees(owner: Page, label: string, on: boolean) {
+const roleSwitch = (owner: Page, label: string, role: "admins" | "employees") => owner.getByRole("switch", { name: `${label} for ${role}`, exact: true });
+
+/** As an owner, set one switch in Settings → Roles & permissions. */
+async function setFor(owner: Page, role: "admins" | "employees", label: string, on: boolean) {
   await owner.goto("/settings?tab=roles");
-  const toggle = owner.getByRole("switch", { name: `${label} for employees`, exact: true });
+  const toggle = roleSwitch(owner, label, role);
   await expect(toggle).toBeEnabled();
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
-  await expect(owner.getByText(`${label} ${on ? "on" : "off"} for Employees`)).toBeVisible();
+  await expect(owner.getByText(`${label} ${on ? "on" : "off"} for ${role === "admins" ? "Admins" : "Employees"}`)).toBeVisible();
   // The page refreshes from the server after the save: the switch must still show the new state.
   await owner.reload();
-  await expect(owner.getByRole("switch", { name: `${label} for employees`, exact: true })).toHaveAttribute("aria-checked", String(on));
+  await expect(roleSwitch(owner, label, role)).toHaveAttribute("aria-checked", String(on));
 }
+
+const setForEmployees = (owner: Page, label: string, on: boolean) => setFor(owner, "employees", label, on);
 
 async function expectNotAvailable(page: Page, path: string) {
   await page.goto(path);
@@ -82,6 +90,38 @@ test.describe("roles & permissions", () => {
     await setForEmployees(owner, "View finance", false);
     await expectNotAvailable(employee, "/finance");
     await expect(menu.getByRole("link", { name: "Finance", exact: true })).toHaveCount(0);
+  });
+
+  test("an admin's dashboard shows revenue only with View finance", async ({ browser, baseURL }) => {
+    const owner = await signedIn(browser, baseURL!, E2E.partner);
+    const admin = await signedIn(browser, baseURL!, E2E.admin);
+    const revenue = admin.getByRole("region", { name: "Total revenue" });
+
+    await admin.goto("/dashboard");
+    await expect(revenue).toBeVisible();
+    await expect(admin.getByText("achieved year to date")).toBeVisible();
+
+    await setFor(owner, "admins", "View finance", false);
+    await admin.goto("/dashboard");
+    await expect(admin.getByText("in WIP this quarter")).toBeVisible();
+    await expect(revenue).toHaveCount(0);
+    await expect(admin.getByText("achieved year to date")).toHaveCount(0);
+
+    await setFor(owner, "admins", "View finance", true);
+    await admin.goto("/dashboard");
+    await expect(revenue).toBeVisible();
+  });
+
+  test("linked switches move together: Run payroll needs View all payroll", async ({ browser, baseURL }) => {
+    const owner = await signedIn(browser, baseURL!, E2E.partner);
+    const runPayroll = roleSwitch(owner, "Run payroll", "employees");
+    const viewPayroll = roleSwitch(owner, "View all payroll", "employees");
+
+    await setForEmployees(owner, "Run payroll", true);
+    await expect(viewPayroll).toHaveAttribute("aria-checked", "true");
+
+    await setForEmployees(owner, "View all payroll", false);
+    await expect(runPayroll).toHaveAttribute("aria-checked", "false");
   });
 
   test("only owners can change permissions: admins see them, read-only", async ({ browser, baseURL }) => {

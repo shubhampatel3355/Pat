@@ -83,9 +83,10 @@ function MemberForm({ open, member, partners, canSeeCtc, canMakeOwner, canUpload
     else void invite.run(data);
   };
 
+  // Only partners make admins and owners (an admin editing themselves still sees their own role).
   const roleOptions = [
     { value: "EMPLOYEE" as Role, label: "Employee" },
-    { value: "ADMIN" as Role, label: "Admin" },
+    ...(canMakeOwner || member?.role === "ADMIN" ? [{ value: "ADMIN" as Role, label: "Admin" }] : []),
     ...(canMakeOwner ? [{ value: "OWNER" as Role, label: "Owner" }] : []),
   ];
 

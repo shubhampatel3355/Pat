@@ -6,6 +6,7 @@ import { currentFy, dateToIso, financialYear, fyQuarterOfIso, fyToDateLabel, iso
 import { toPaise } from "@/lib/money";
 import { db } from "../db";
 import { has, isAdminOrOwner, type SessionUser } from "../policy";
+import { wipScope } from "../policy/scopes";
 import type { ViewState } from "../view";
 import { partnerTeamIds } from "../view";
 import { incentiveFor } from "./incentive";
@@ -203,21 +204,42 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
 
   const partner = view.partner;
   const teamIds = partner ? await partnerTeamIds(partner.id) : null;
-  const [targetAmount, revenue, pipeline, achievements] = await Promise.all([
-    partner ? getTarget("PARTNER", partner.id, "REVENUE", fy.key) : getTarget("COMPANY", "company", "REVENUE", fy.key),
-    revenueBlock(today, teamIds),
-    pipelineFor(teamIds ? { deletedAt: null, brokers: { some: { role: "PRIMARY", userId: { in: teamIds } } } } : { deletedAt: null }),
-    achievementsSince(monthStart(today), teamIds),
+  // Admins see what their permissions allow: revenue needs "View finance", the whole pipeline and everyone's
+  // closed deals need "View all WIP".
+  const seesFinance = has(user, "finance.view");
+  const seesAllWip = has(user, "wip.view_all");
+  const team: Prisma.LeadWhereInput = teamIds ? { brokers: { some: { role: "PRIMARY", userId: { in: teamIds } } } } : {};
+  const [revenue, pipeline, achievements] = await Promise.all([
+    seesFinance ? revenueBlock(today, teamIds) : null,
+    pipelineFor({ AND: [wipScope(user), team] }),
+    achievementsSince(monthStart(today), seesAllWip ? teamIds : teamIds ? teamIds.filter((id) => id === user.id) : [user.id]),
   ]);
+  const target = revenue
+    ? {
+        label: partner ? `${fy.label} · ${partner.name.split(" ")[0]}` : fy.label,
+        amountPaise: await (partner ? getTarget("PARTNER", partner.id, "REVENUE", fy.key) : getTarget("COMPANY", "company", "REVENUE", fy.key)),
+        achievedPaise: revenue.ytdPaise,
+        note: "achieved year to date",
+        scope: "the annual target",
+      }
+    : await ownQuarterTarget(user, today);
   return {
     mode: partner ? "partner" : "company",
     today,
     viewLabel: partner ? `Partner View · ${partner.name}` : "Company View",
-    target: { label: partner ? `${fy.label} · ${partner.name.split(" ")[0]}` : fy.label, amountPaise: targetAmount, achievedPaise: revenue.ytdPaise, note: "achieved year to date", scope: "the annual target" },
+    target,
     revenue,
     pipeline,
     todos,
     achievements,
-    canOpenFinance: has(user, "finance.view"),
+    canOpenFinance: seesFinance,
   };
+}
+
+/** Their own quarter's WIP-fees target against their own WIP: the employee card, for anyone who can't see revenue. */
+async function ownQuarterTarget(user: SessionUser, today: string): Promise<DashboardData["target"]> {
+  const q = fyQuarterOfIso(today);
+  const [rows, amountPaise] = await Promise.all([listWip(user), getTarget("USER", user.id, "WIP_FEES", q.key)]);
+  const mine = rows.filter((r) => [...r.primary, ...r.secondary].some((b) => b.userId === user.id));
+  return { label: `${q.label} · ${user.firstName}`, amountPaise, achievedPaise: wipCards(mine, today).currentPaise, note: "in WIP this quarter", scope: "this quarter's target" };
 }
