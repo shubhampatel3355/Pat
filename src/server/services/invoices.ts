@@ -187,11 +187,10 @@ export interface InvoiceListRow {
   payments: { id: string; amountPaise: number; receivedOn: string; mode: string; reference: string | null; recordedBy: string }[];
 }
 
-export async function listDocuments(user: SessionUser, kinds: InvoiceType[], opts: { ownOnly?: boolean } = {}): Promise<InvoiceListRow[]> {
+export async function listDocuments(user: SessionUser, kinds: InvoiceType[]): Promise<InvoiceListRow[]> {
   if (!can(user, "view", { type: "invoice" })) return [];
   const today = isoDateIST();
-  const scope = opts.ownOnly ? ownInvoiceScope(user) : invoiceScope(user);
-  const rows = await db.invoice.findMany({ where: { AND: [scope, { type: { in: kinds } }] }, orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }], include: invoiceInclude, take: 500 });
+  const rows = await db.invoice.findMany({ where: { AND: [invoiceScope(user), { type: { in: kinds } }] }, orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }], include: invoiceInclude, take: 500 });
   return rows.map((r) => {
     const creditedFees = r.creditNotes.reduce((a, c) => a + toPaise(c.feesPaise), 0);
     return {

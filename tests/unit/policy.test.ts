@@ -161,3 +161,23 @@ describe("the activity feed", () => {
     expect(restricted(feedScope(limitedAdmin))?.module.in).toEqual(["Business Development"]);
   });
 });
+
+describe("money actions on an invoice", () => {
+  const theirs = { type: "invoice" as const, createdById: "emp-1", brokerUserIds: [] };
+  const others = { type: "invoice" as const, createdById: "other", brokerUserIds: ["someone-else"] };
+  it("payments and credit notes reach only the invoices the user can see", () => {
+    const cashier = { ...employee, perms: new Set<PermissionKey>(["invoices.view", "finance.record", "invoices.credit_note"]) };
+    expect(can(cashier, "record", theirs)).toBe(true);
+    expect(can(cashier, "credit_note", theirs)).toBe(true);
+    expect(can(cashier, "record", others)).toBe(false);
+    expect(can(cashier, "credit_note", others)).toBe(false);
+    const allCashier = { ...cashier, perms: new Set<PermissionKey>([...cashier.perms, "invoices.view_all"]) };
+    expect(can(allCashier, "record", others)).toBe(true);
+    expect(can(allCashier, "credit_note", others)).toBe(true);
+  });
+  it("admins keep every invoice", () => {
+    expect(can(admin, "record", others)).toBe(true);
+    expect(can(admin, "credit_note", others)).toBe(true);
+    expect(can(admin, "view", others)).toBe(true);
+  });
+});

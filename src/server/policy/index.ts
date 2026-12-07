@@ -130,10 +130,12 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
     case "invoice": {
       const mine = (r.createdById !== undefined && r.createdById === u.id) || (r.brokerUserIds ? r.brokerUserIds.includes(u.id) : false);
       const typeLevel = r.createdById === undefined && r.brokerUserIds === undefined;
-      if (action === "view") return has(u, "invoices.view") && (has(u, "invoices.view_all") || mine || typeLevel);
-      if (action === "create") return has(u, "invoices.create") && (has(u, "invoices.view_all") || mine || typeLevel);
-      if (action === "credit_note") return has(u, "invoices.credit_note");
-      if (action === "record") return has(u, "finance.record");
+      // Every action on an invoice also needs to see it: their own (raised or a broker on it), or all of them.
+      const reach = has(u, "invoices.view_all") || mine || typeLevel;
+      if (action === "view") return has(u, "invoices.view") && reach;
+      if (action === "create") return has(u, "invoices.create") && reach;
+      if (action === "credit_note") return has(u, "invoices.credit_note") && reach;
+      if (action === "record") return has(u, "finance.record") && reach;
       return false;
     }
 

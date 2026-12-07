@@ -136,6 +136,7 @@ export const recordPaymentAction = defineAction({
       await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${input.invoiceId}::uuid FOR UPDATE`;
       const inv = await tx.invoice.findFirst({ where: { id: input.invoiceId, type: "INVOICE" }, include: invoiceInclude });
       if (!inv) throw new UserError("Invoice not found");
+      assertCan(user, "record", { type: "invoice", createdById: inv.createdById, brokerUserIds: brokerUserIdsOf(inv) });
       if (inv.status === "CREDITED") throw new UserError(`${inv.number} has been fully credited`);
       const total = toPaise(inv.totalPaise);
       const paid = toPaise(inv.amountPaidPaise);
@@ -197,6 +198,7 @@ export const reversePaymentAction = defineAction({
       // Lock the invoice so a payment and a reversal can't interleave.
       await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${pay.invoiceId}::uuid FOR UPDATE`;
       const inv = await tx.invoice.findFirstOrThrow({ where: { id: pay.invoiceId }, include: invoiceInclude });
+      assertCan(user, "record", { type: "invoice", createdById: inv.createdById, brokerUserIds: brokerUserIdsOf(inv) });
       const voided = await tx.payment.updateMany({ where: { id: pay.id, voidedAt: null }, data: { voidedAt: new Date(), voidedById: user.id, voidReason: input.reason } });
       if (!voided.count) throw new UserError("That payment has already been reversed");
       await tx.ledgerEntry.updateMany({ where: { paymentId: pay.id, deletedAt: null }, data: { deletedAt: new Date() } });
@@ -234,6 +236,7 @@ export const issueCreditNoteAction = defineAction({
       await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${input.invoiceId}::uuid FOR UPDATE`;
       const inv = await tx.invoice.findFirst({ where: { id: input.invoiceId, type: "INVOICE" }, include: invoiceInclude });
       if (!inv) throw new UserError("Invoice not found");
+      assertCan(user, "credit_note", { type: "invoice", createdById: inv.createdById, brokerUserIds: brokerUserIdsOf(inv) });
       const fees = toPaise(inv.feesPaise);
       const creditedFees = inv.creditNotes.reduce((a, c) => a + toPaise(c.feesPaise), 0);
       const creditable = fees - creditedFees;

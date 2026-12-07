@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import pg from "pg";
 import { E2E } from "./accounts";
 import { attachmentsOfMailTo, expectPdf, signIn, skipIntro } from "./helpers";
 
@@ -64,4 +65,62 @@ test("create a WIP lead, raise its invoice and get the PDF", async ({ page }) =>
   await page.keyboard.press("Escape");
   await page.goto("/wip");
   await expect(page.getByLabel(`Remark for ${tenant}`)).toHaveValue("INVOICE_RAISED");
+});
+
+/** An invoice the employee neither raised nor is a broker on (read straight from the e2e database). */
+async function colleaguesInvoiceNumber(employeeEmail: string) {
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    const r = await db.query<{ number: string }>(
+      `SELECT i.number FROM invoices i JOIN users emp ON emp.email = $1
+       WHERE i.type = 'INVOICE' AND i.created_by_id <> emp.id
+         AND NOT EXISTS (SELECT 1 FROM invoice_brokers b WHERE b.invoice_id = i.id AND b.user_id = emp.id)
+       LIMIT 1`,
+      [employeeEmail],
+    );
+    return r.rows[0]!.number;
+  } finally {
+    await db.end();
+  }
+}
+
+test("an employee raises their own invoice and sees only their own", async ({ page }) => {
+  const run = Date.now().toString().slice(-6);
+  const payee = `E2E Employee Client ${run}`;
+  const hidden = await colleaguesInvoiceNumber(E2E.employee.email);
+  await signIn(page, E2E.employee.email, E2E.employee.password);
+
+  // The same Raise invoice form as admins, from the menu
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Invoice", exact: true }).click();
+  await expect(page).toHaveURL(/\/invoices/);
+  const form = page.locator('section[aria-label="Raise invoice"]');
+  await form.getByPlaceholder("e.g. Zeta Fintech Pvt Ltd").fill(payee);
+  await form.getByPlaceholder("Building, street, area, city, PIN").fill("Embassy Golf Links, Domlur, Bengaluru 560071");
+  await form.getByPlaceholder("GSTIN · e.g. 29AAKFP4821L1ZR").fill("27AAPFU0939F1ZV");
+  await form.getByPlaceholder("98450 00000").fill("98450 21734");
+  await form.getByPlaceholder("accounts@company.com").fill(`accounts.${run}@example.com`);
+  await form.getByPlaceholder("e.g. Brokerage for leasing 12,500 sq ft at Prestige Tech Park").fill("Brokerage for leasing 8,000 sq ft at Embassy Golf Links");
+  await form.getByPlaceholder("e.g. Net 30 days from invoice date").fill("Net 30 days");
+  await form.getByPlaceholder("11,50,000").fill("250000");
+  await form.getByRole("button", { name: "Raise invoice" }).click();
+  await expect(page.getByText(`raised to ${payee}`)).toBeVisible();
+
+  // Their invoice is listed and opens as a PDF; a colleague's is not listed
+  const rows = page.locator('[role="row"][id^="inv-"]');
+  await expect(rows.filter({ hasText: payee })).toHaveCount(1);
+  await expect(rows.filter({ hasText: hidden })).toHaveCount(0);
+  await rows.filter({ hasText: payee }).click();
+  const doc = page.getByRole("dialog", { name: /^Invoice PM\// });
+  // They can email it; payments and credit notes stay with admins unless an owner allows them
+  await expect(doc.getByRole("button", { name: "Email", exact: true })).toBeVisible();
+  await expect(doc.getByRole("button", { name: "Record payment" })).toHaveCount(0);
+  await expect(doc.getByRole("button", { name: "Credit note" })).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), doc.getByRole("button", { name: "Download PDF" }).click()]);
+  expectPdf(await readFile((await download.path())!));
+  await page.keyboard.press("Escape");
+
+  // And it's on their dashboard
+  await page.goto("/dashboard");
+  await expect(page.getByRole("region", { name: "My invoices" }).getByText(payee)).toBeVisible();
 });
