@@ -8,11 +8,16 @@ allowBuilds:
   esbuild: true
   sharp: false
   unrs-resolver: false
+minimumReleaseAgeExclude:
+  - glob@14.0.8
 overrides:
-  # Security fixes the parents haven't picked up yet. Drop these when exceljs, @sentry/node and typescript-eslint move on.
+  # Security fixes the parents haven't picked up yet. Drop these when exceljs, @sentry/node, typescript-eslint and
+  # prisma move on (CI's `pnpm audit --prod --audit-level=high` fails the deploy while any of them is vulnerable).
   "exceljs>uuid": 11.1.1
-  "@sentry/bundler-plugins>glob": 14.0.3
-  "@typescript-eslint/typescript-estree>minimatch": 11.0.4
+  "@sentry/bundler-plugins>glob": 14.0.8
+  "@typescript-eslint/typescript-estree>minimatch": 11.0.10
+  "@prisma/config>effect": 3.22.6
+  "foreground-child>cross-spawn": 7.1.2
 peerDependencyRules:
   allowedVersions:
     # Auth.js's optional email-link provider asks for nodemailer 8; the app doesn't use that provider.
