@@ -49,7 +49,7 @@ type Resource =
   | { type: "bd"; primaryBrokerId?: string; secondaryBrokerId?: string | null; createdById?: string }
   | { type: "cab"; bookedForId?: string; createdById?: string }
   | { type: "finance" }
-  | { type: "invoice" }
+  | { type: "invoice"; createdById?: string; brokerUserIds?: string[] }
   | { type: "payroll"; userId?: string }
   | { type: "team"; targetRole?: Role; targetId?: string }
   | { type: "targets" }
@@ -127,12 +127,15 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
       if (action === "record") return has(u, "finance.record");
       return false;
 
-    case "invoice":
-      if (action === "view") return has(u, "invoices.view");
-      if (action === "create") return has(u, "invoices.create");
+    case "invoice": {
+      const mine = (r.createdById !== undefined && r.createdById === u.id) || (r.brokerUserIds ? r.brokerUserIds.includes(u.id) : false);
+      const typeLevel = r.createdById === undefined && r.brokerUserIds === undefined;
+      if (action === "view") return has(u, "invoices.view") && (has(u, "invoices.view_all") || mine || typeLevel);
+      if (action === "create") return has(u, "invoices.create") && (has(u, "invoices.view_all") || mine || typeLevel);
       if (action === "credit_note") return has(u, "invoices.credit_note");
       if (action === "record") return has(u, "finance.record");
       return false;
+    }
 
     case "payroll":
       if (action === "view") return has(u, "payroll.view_all") || r.userId === u.id || r.userId === undefined;

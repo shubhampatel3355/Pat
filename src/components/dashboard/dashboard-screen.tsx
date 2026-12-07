@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { tint } from "@/lib/constants";
 import { formatDate, formatDayMonth, formatTime12 } from "@/lib/dates";
 import type { IconName } from "@/lib/icons";
 import { formatCompactINR, formatINR } from "@/lib/money";
@@ -250,6 +251,46 @@ function MyPayCard({ pay }: { pay: EmployeeCards["pay"] }) {
   );
 }
 
+function MyInvoicesCard({ invoices }: { invoices: NonNullable<EmployeeCards["invoices"]> }) {
+  return (
+    <section className={CARD} aria-label="My invoices">
+      <CardHeader icon="invoice" title="My invoices" href="/invoices" linkLabel="Open invoices" />
+      <div className="grid grid-cols-2 gap-2">
+        <Stat label="Billed" value={formatCompactINR(invoices.billedPaise)} />
+        <Stat label="Outstanding" value={formatCompactINR(invoices.outstandingPaise)} />
+      </div>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {invoices.rows.map((r) => (
+          <li key={r.id}>
+            <Link href={`/invoices?focus=${r.id}${r.type === "PROFORMA" ? "&mode=proforma" : ""}`} className={ROW}>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px]">{r.payeeName}</span>
+                <span className="truncate text-[11px] text-muted">
+                  {r.number} · {formatCompactINR(r.totalPaise)}
+                </span>
+              </span>
+              <span className="inline-flex h-[22px] flex-none items-center gap-1.5 whitespace-nowrap rounded-pill px-[9px] text-[10px] font-medium" style={{ background: tint(r.status.color) }}>
+                <span className="h-1.5 w-1.5 rounded-pill" style={{ background: r.status.color }} />
+                {r.status.label}
+              </span>
+            </Link>
+          </li>
+        ))}
+        {invoices.rows.length === 0 && <li className="p-2 text-xs text-muted">No invoices raised yet.</li>}
+      </ul>
+      {invoices.canCreate && (
+        <Link
+          href="/invoices"
+          className="hit-44 mt-auto inline-flex h-10 w-full items-center justify-center gap-2 rounded-pill bg-primary px-[18px] text-[13px] font-medium text-white shadow-primary transition-[background-color,transform,scale] duration-(--duration-micro) hover:bg-primary-hover hover:text-white active:scale-[.97]"
+        >
+          <Icon name="invoice" size={14} color="#fff" />
+          Raise invoice
+        </Link>
+      )}
+    </section>
+  );
+}
+
 export function DashboardScreen({ data, greeting, dateLabel }: { data: DashboardData; greeting: string; dateLabel: string }) {
   const partnerView = data.mode === "partner";
   const pct = data.target.amountPaise ? Math.round(Math.min(1, data.target.achievedPaise / data.target.amountPaise) * 100) : null;
@@ -291,6 +332,7 @@ export function DashboardScreen({ data, greeting, dateLabel }: { data: Dashboard
                 <MyWipCard wip={data.employee.wip} />
                 <MyDayCard items={data.employee.day} today={data.today} />
                 <MyPayCard pay={data.employee.pay} />
+                {data.employee.invoices && <MyInvoicesCard invoices={data.employee.invoices} />}
               </>
             )}
           </div>

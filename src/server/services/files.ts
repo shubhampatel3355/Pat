@@ -5,7 +5,7 @@ import { writeAudit } from "../audit";
 import { db } from "../db";
 import { env } from "../env";
 import { logger } from "../logger";
-import { can, has, type SessionUser } from "../policy";
+import { can, type SessionUser } from "../policy";
 import type { RequestMeta } from "../request";
 import { scanBuffer } from "../storage/clamav";
 import { storage } from "../storage";
@@ -30,17 +30,26 @@ interface FileAccessRow {
   ownerUserId: string | null;
   uploadedById: string;
   invoiceId: string | null;
+  invoice?: { createdById: string; brokers: { userId: string | null }[] } | null;
+}
+
+function invoiceResource(f: FileAccessRow) {
+  return {
+    type: "invoice" as const,
+    createdById: f.invoice?.createdById,
+    brokerUserIds: f.invoice?.brokers.flatMap((b) => (b.userId ? [b.userId] : [])),
+  };
 }
 
 // Invoice attachments are filed under Client Documents but follow the invoice permissions, not the folder's.
 export function canViewFile(user: SessionUser, f: FileAccessRow): boolean {
-  if (f.invoiceId) return has(user, "invoices.view");
+  if (f.invoiceId) return can(user, "view", invoiceResource(f));
   if (f.folder) return can(user, "view", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId });
   return user.role === "OWNER" || user.role === "ADMIN";
 }
 
 export function canDeleteFile(user: SessionUser, f: FileAccessRow): boolean {
-  if (f.invoiceId) return has(user, "invoices.create");
+  if (f.invoiceId) return can(user, "create", invoiceResource(f));
   if (f.folder) return can(user, "delete", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId, uploadedById: f.uploadedById });
   return user.role === "OWNER";
 }
@@ -48,7 +57,10 @@ export function canDeleteFile(user: SessionUser, f: FileAccessRow): boolean {
 /** A live (not deleted) file with its folder, or null for an unknown or malformed id. */
 export async function findFile(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  return db.file.findFirst({ where: { id, deletedAt: null }, include: { folder: { select: { key: true, name: true } } } });
+  return db.file.findFirst({
+    where: { id, deletedAt: null },
+    include: { folder: { select: { key: true, name: true } }, invoice: { select: { createdById: true, brokers: { select: { userId: true } } } } },
+  });
 }
 
 /**
@@ -123,7 +135,12 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
         uploadedById: user.id,
         scanStatus: verdict.status,
       },
-      include: { uploadedBy: { select: { name: true } }, owner: { select: { name: true } }, folder: { select: { key: true } } },
+      include: {
+        uploadedBy: { select: { name: true } },
+        owner: { select: { name: true } },
+        folder: { select: { key: true } },
+        invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
+      },
     });
     await writeAudit(tx, {
       actor: user,
@@ -145,7 +162,20 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
 
 export function toFileDto(
   user: SessionUser,
-  f: { id: string; name: string; sizeBytes: number; mime: string; createdAt: Date; ownerUserId: string | null; uploadedById: string; invoiceId: string | null; uploadedBy: { name: string }; owner: { name: string } | null; folder: { key: FolderKey } | null },
+  f: {
+    id: string;
+    name: string;
+    sizeBytes: number;
+    mime: string;
+    createdAt: Date;
+    ownerUserId: string | null;
+    uploadedById: string;
+    invoiceId: string | null;
+    invoice?: { createdById: string; brokers: { userId: string | null }[] } | null;
+    uploadedBy: { name: string };
+    owner: { name: string } | null;
+    folder: { key: FolderKey } | null;
+  },
 ): FileDto {
   return {
     id: f.id,

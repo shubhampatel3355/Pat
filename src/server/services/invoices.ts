@@ -10,8 +10,8 @@ import { formatMobile } from "@/lib/schemas/common";
 import { areaLabel } from "@/lib/wip";
 import { db, type Tx } from "../db";
 import { companyStateCode } from "../env";
-import { has, type SessionUser } from "../policy";
-import { wipScope } from "../policy/scopes";
+import { can, has, type SessionUser } from "../policy";
+import { invoiceScope, ownInvoiceScope, wipScope } from "../policy/scopes";
 import { leadInclude } from "./wip";
 
 export const invoiceInclude = {
@@ -187,10 +187,11 @@ export interface InvoiceListRow {
   payments: { id: string; amountPaise: number; receivedOn: string; mode: string; reference: string | null; recordedBy: string }[];
 }
 
-export async function listDocuments(user: SessionUser, kinds: InvoiceType[]): Promise<InvoiceListRow[]> {
-  if (!has(user, "invoices.view")) return [];
+export async function listDocuments(user: SessionUser, kinds: InvoiceType[], opts: { ownOnly?: boolean } = {}): Promise<InvoiceListRow[]> {
+  if (!can(user, "view", { type: "invoice" })) return [];
   const today = isoDateIST();
-  const rows = await db.invoice.findMany({ where: { type: { in: kinds } }, orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }], include: invoiceInclude, take: 500 });
+  const scope = opts.ownOnly ? ownInvoiceScope(user) : invoiceScope(user);
+  const rows = await db.invoice.findMany({ where: { AND: [scope, { type: { in: kinds } }] }, orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }], include: invoiceInclude, take: 500 });
   return rows.map((r) => {
     const creditedFees = r.creditNotes.reduce((a, c) => a + toPaise(c.feesPaise), 0);
     return {
@@ -215,6 +216,44 @@ export async function listDocuments(user: SessionUser, kinds: InvoiceType[]): Pr
       payments: r.payments.map((p) => ({ id: p.id, amountPaise: toPaise(p.amountPaise), receivedOn: dateToIso(p.receivedOn), mode: p.mode, reference: p.reference, recordedBy: p.recordedBy.name })),
     };
   });
+}
+
+export interface EmployeeInvoicesSummary {
+  billedPaise: number;
+  outstandingPaise: number;
+  canCreate: boolean;
+  rows: { id: string; type: InvoiceType; number: string; payeeName: string; totalPaise: number; status: { label: string; color: string } }[];
+}
+
+/** Own invoices and proformas for the employee dashboard card. */
+export async function employeeInvoicesSummary(user: SessionUser, today = isoDateIST()): Promise<EmployeeInvoicesSummary | null> {
+  if (!can(user, "view", { type: "invoice" })) return null;
+  const rows = await db.invoice.findMany({
+    where: { AND: [ownInvoiceScope(user), { type: { in: ["INVOICE", "PROFORMA"] } }] },
+    orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
+    include: invoiceInclude,
+    take: 100,
+  });
+  const taxInvoices = rows.filter((r) => r.type === "INVOICE");
+  const billedPaise = taxInvoices.reduce((sum, r) => sum + Math.max(0, toPaise(r.totalPaise) - creditedPaise(r)), 0);
+  const outstanding = taxInvoices.reduce((sum, r) => sum + outstandingPaise(r), 0);
+  return {
+    billedPaise,
+    outstandingPaise: outstanding,
+    canCreate: can(user, "create", { type: "invoice" }),
+    rows: rows.slice(0, 4).map((r) => ({
+      id: r.id,
+      type: r.type,
+      number: r.number,
+      payeeName: r.payeeName,
+      totalPaise: toPaise(r.totalPaise),
+      status: invoiceStatusDisplay(r.type, r.status, {
+        validUntil: r.validUntil ? dateToIso(r.validUntil) : null,
+        dueDate: r.dueDate ? dateToIso(r.dueDate) : null,
+        today,
+      }),
+    })),
+  };
 }
 
 // ── Prefill from a WIP row ("Raise invoice") ──────────────────────────────────

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { PERMISSION_DEFS, type PermissionKey } from "@/lib/permissions";
+import { PERMISSION_DEFS, type PermissionKey, type PermissionRole } from "@/lib/permissions";
 import { can, type SessionUser } from "@/server/policy";
-import { feedScope } from "@/server/policy/scopes";
+import { feedScope, invoiceScope } from "@/server/policy/scopes";
 
 function user(role: SessionUser["role"], id = `${role.toLowerCase()}-1`): SessionUser {
-  const perms = new Set<PermissionKey>(role === "EMPLOYEE" ? [] : PERMISSION_DEFS.filter((p) => p.defaults.ADMIN).map((p) => p.key));
+  const perms = new Set<PermissionKey>(
+    role === "OWNER"
+      ? PERMISSION_DEFS.map((p) => p.key)
+      : PERMISSION_DEFS.filter((p) => p.defaults[role as PermissionRole]).map((p) => p.key),
+  );
   return { id, email: `${id}@x.in`, name: id, firstName: id, initials: "XX", role, title: null, partnerId: null, mustChangePassword: false, perms };
 }
 
@@ -58,12 +62,28 @@ describe("employees", () => {
     expect(can(employee, "view", { type: "vault", folder: "PM_DOCUMENTS" })).toBe(false);
     expect(can(employee, "view", { type: "vault", folder: "CLIENT_DOCUMENTS" })).toBe(false);
   });
-  it("have no finance, invoices, teams or settings", () => {
+  it("have no finance, teams or settings", () => {
     expect(can(employee, "view", { type: "finance" })).toBe(false);
-    expect(can(employee, "view", { type: "invoice" })).toBe(false);
     expect(can(employee, "view", { type: "team" })).toBe(false);
     expect(can(employee, "view", { type: "settings" })).toBe(false);
     expect(can(employee, "view", { type: "audit" })).toBe(false);
+  });
+  it("can view and raise only their own invoices by default", () => {
+    expect(can(employee, "view", { type: "invoice" })).toBe(true);
+    expect(can(employee, "create", { type: "invoice" })).toBe(true);
+    expect(can(employee, "view", { type: "invoice", createdById: "emp-1", brokerUserIds: [] })).toBe(true);
+    expect(can(employee, "view", { type: "invoice", createdById: "other", brokerUserIds: ["emp-1"] })).toBe(true);
+    expect(can(employee, "view", { type: "invoice", createdById: "other", brokerUserIds: ["someone-else"] })).toBe(false);
+    expect(can(employee, "create", { type: "invoice", createdById: "emp-1", brokerUserIds: [] })).toBe(true);
+    expect(can(employee, "create", { type: "invoice", createdById: "other", brokerUserIds: ["someone-else"] })).toBe(false);
+    expect(can(employee, "record", { type: "invoice" })).toBe(false);
+    expect(can(employee, "credit_note", { type: "invoice" })).toBe(false);
+    expect(invoiceScope(employee)).toEqual({ OR: [{ createdById: "emp-1" }, { brokers: { some: { userId: "emp-1" } } }] });
+
+    const allViewer = { ...employee, perms: new Set<PermissionKey>(["invoices.view", "invoices.view_all"]) };
+    expect(can(allViewer, "view", { type: "invoice", createdById: "other", brokerUserIds: ["someone-else"] })).toBe(true);
+    expect(can(allViewer, "create", { type: "invoice", createdById: "other", brokerUserIds: ["someone-else"] })).toBe(false);
+    expect(invoiceScope(allViewer)).toEqual({});
   });
   it("gain abilities when a permission is toggled on", () => {
     const promoted = { ...employee, perms: new Set<PermissionKey>(["finance.view", "bd.view_contacts"]) };

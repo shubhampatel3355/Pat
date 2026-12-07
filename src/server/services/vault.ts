@@ -4,6 +4,7 @@ import type { FolderKey } from "@/generated/prisma/enums";
 import { isoDateIST } from "@/lib/dates";
 import { db } from "../db";
 import { can, has, type SessionUser } from "../policy";
+import { invoiceScope } from "../policy/scopes";
 import { toFileDto, type FileDto } from "./files";
 
 /** URL slugs for /vault/[folder]. */
@@ -28,7 +29,12 @@ const canOpenFolder = (user: SessionUser, key: FolderKey) => can(user, "view", {
  * and invoice attachments (filed under Client Documents) need "View invoices".
  */
 function fileScope(user: SessionUser, key: FolderKey): Prisma.FileWhereInput {
-  const base: Prisma.FileWhereInput = { deletedAt: null, folder: { key }, ...(has(user, "invoices.view") ? {} : { invoiceId: null }) };
+  const invoiceFilter: Prisma.FileWhereInput = !can(user, "view", { type: "invoice" })
+    ? { invoiceId: null }
+    : has(user, "invoices.view_all")
+      ? {}
+      : { OR: [{ invoiceId: null }, { invoice: invoiceScope(user) }] };
+  const base: Prisma.FileWhereInput = { deletedAt: null, folder: { key }, ...invoiceFilter };
   return key === "EMPLOYEE_DOCUMENTS" && !has(user, "vault.employee_all") ? { ...base, ownerUserId: user.id } : base;
 }
 
@@ -55,7 +61,12 @@ export async function vaultFiles(user: SessionUser, key: FolderKey): Promise<Fil
     where: fileScope(user, key),
     orderBy: { createdAt: "desc" },
     take: 1000,
-    include: { uploadedBy: { select: { name: true } }, owner: { select: { name: true } }, folder: { select: { key: true } } },
+    include: {
+      uploadedBy: { select: { name: true } },
+      owner: { select: { name: true } },
+      folder: { select: { key: true } },
+      invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
+    },
   });
   return rows.map((f) => toFileDto(user, f));
 }

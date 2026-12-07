@@ -16,6 +16,7 @@ export interface PermissionDef {
 }
 
 const admin = { ADMIN: true, EMPLOYEE: false };
+const everyone = { ADMIN: true, EMPLOYEE: true };
 
 export const PERMISSION_DEFS = [
   { key: "wip.view_all", label: "View all WIP", description: "Not just rows where they are a broker", group: "Sell", defaults: admin },
@@ -30,9 +31,10 @@ export const PERMISSION_DEFS = [
   { key: "finance.view", label: "View finance", description: "Revenue, receivables and expenses", group: "Money", defaults: admin },
   { key: "finance.record", label: "Record payments & expenses", description: "Post receipts and expenses to the ledger", group: "Money", defaults: admin },
   { key: "finance.export", label: "Export finance reports", description: "XLSX and PDF", group: "Money", defaults: admin },
-  { key: "invoices.view", label: "View invoices", description: "Invoices and proformas", group: "Money", defaults: admin },
-  { key: "invoices.create", label: "Raise invoices", description: "Invoices, proformas and conversions", group: "Money", defaults: admin },
-  { key: "invoices.credit_note", label: "Issue credit notes", description: "Reverse an issued invoice", group: "Money", defaults: admin },
+  { key: "invoices.view", label: "View invoices", description: "Own invoices and proformas", group: "Money", defaults: everyone },
+  { key: "invoices.view_all", label: "View all invoices", description: "Not just invoices where they are a broker or creator", group: "Money", defaults: admin, requires: "invoices.view" },
+  { key: "invoices.create", label: "Raise invoices", description: "Invoices, proformas and conversions", group: "Money", defaults: everyone, requires: "invoices.view" },
+  { key: "invoices.credit_note", label: "Issue credit notes", description: "Reverse an issued invoice", group: "Money", defaults: admin, requires: "invoices.view" },
   { key: "payroll.view_all", label: "View all payroll", description: "CTC and payslips of every employee", group: "Money", defaults: admin },
   { key: "payroll.run", label: "Run payroll", description: "Review, approve and disburse", group: "Money", defaults: admin, requires: "payroll.view_all" },
   { key: "teams.view", label: "View team", description: "Member cards and targets", group: "People", defaults: admin },

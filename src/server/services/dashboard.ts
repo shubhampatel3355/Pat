@@ -10,6 +10,7 @@ import { wipScope } from "../policy/scopes";
 import type { ViewState } from "../view";
 import { partnerTeamIds } from "../view";
 import { incentiveFor } from "./incentive";
+import { employeeInvoicesSummary, type EmployeeInvoicesSummary } from "./invoices";
 import { payrollEmployees } from "./payroll";
 import { companyRevenue, revenueByFy, teamRevenue } from "./revenue";
 import { getTarget } from "./targets";
@@ -75,6 +76,7 @@ export interface DashboardData {
     wip: { feesInPlayPaise: number; mandates: number; rows: { id: string; tenantName: string; building: string; feePaise: number; remark: WipRemark }[] };
     day: EmployeeDayItem[];
     pay: { earnedPaise: number; expectedPaise: number; ctcAnnualPaise: number | null; dateOfJoining: string | null; latestPayslip: { url: string; label: string } | null };
+    invoices: EmployeeInvoicesSummary | null;
   };
 }
 
@@ -137,7 +139,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
   // Employees: the prototype's Employee View — own quarter target against own WIP, My WIP, My day, incentive.
   if (!isAdminOrOwner(user)) {
     const q = fyQuarterOfIso(today);
-    const [all, quarterTarget, cab, achievements, incentive, payroll] = await Promise.all([
+    const [all, quarterTarget, cab, achievements, incentive, payroll, invoices] = await Promise.all([
       listWip(user),
       getTarget("USER", user.id, "WIP_FEES", q.key),
       db.cabBooking.findFirst({
@@ -147,6 +149,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
       achievementsSince(monthStart(today), [user.id]),
       incentiveFor(user.id, today),
       payrollEmployees(user),
+      employeeInvoicesSummary(user, today),
     ]);
     // Their own rows even if they may see everyone's.
     const mine = all.filter((r) => [...r.primary, ...r.secondary].some((b) => b.userId === user.id));
@@ -198,6 +201,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
           dateOfJoining: me?.dateOfJoining ?? null,
           latestPayslip: latest ? { url: `/api/payslips/${user.id}/MONTHLY/${encodeURIComponent(latest.key)}`, label: latest.label } : null,
         },
+        invoices,
       },
     };
   }

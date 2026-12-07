@@ -47,9 +47,11 @@ export async function POST(req: Request) {
 
   // Authorisation
   if (invoiceId) {
-    if (!has(user, "invoices.create")) return Response.json({ error: "You don't have access to do that." }, { status: 403 });
-    const invoice = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true } });
+    const invoice = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true, createdById: true, brokers: { select: { userId: true } } } });
     if (!invoice) return Response.json({ error: "Invoice not found." }, { status: 404 });
+    if (!can(user, "create", { type: "invoice", createdById: invoice.createdById, brokerUserIds: invoice.brokers.flatMap((b) => (b.userId ? [b.userId] : [])) })) {
+      return Response.json({ error: "You don't have access to do that." }, { status: 403 });
+    }
     folder = "CLIENT_DOCUMENTS";
     ownerUserId = null;
   } else {

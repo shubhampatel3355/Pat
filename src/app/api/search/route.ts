@@ -6,7 +6,7 @@ import { formatINR, toPaise } from "@/lib/money";
 import { getApiUser } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { can } from "@/server/policy";
-import { bdScope, followUpScope, taskScope, wipScope } from "@/server/policy/scopes";
+import { bdScope, followUpScope, invoiceScope, taskScope, wipScope } from "@/server/policy/scopes";
 import { searchableFiles, SLUG_BY_FOLDER } from "@/server/services/vault";
 
 /** ⌘K search. Every group is permission-scoped server-side. */
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     }),
     can(user, "view", { type: "invoice" })
       ? db.invoice.findMany({
-          where: { OR: [{ number: contains }, { payeeName: contains }] },
+          where: { AND: [invoiceScope(user), { OR: [{ number: contains }, { payeeName: contains }] }] },
           take: 5,
           orderBy: { createdAt: "desc" },
           select: { id: true, number: true, payeeName: true, totalPaise: true, type: true },

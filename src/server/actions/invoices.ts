@@ -13,7 +13,8 @@ import { db, type Tx } from "../db";
 import { documentEmail } from "../email/templates";
 import { companyStateCode, env } from "../env";
 import { enqueue, QUEUES } from "../queue";
-import { can, has, type SessionUser } from "../policy";
+import { assertCan, can, type SessionUser } from "../policy";
+import { wipScope } from "../policy/scopes";
 import type { RequestMeta } from "../request";
 import { allocateNumber, brokerName, createDocument, creditedPaise, invoiceInclude, type DocumentDraft, type InvoiceRow } from "../services/invoices";
 import { managerIds, notify } from "../services/notify";
@@ -29,9 +30,9 @@ async function assertBrokersActive(brokers: DocumentDraft["brokers"]) {
   if (found !== new Set(ids).size) throw new UserError("One of the selected brokers no longer exists");
 }
 
-async function assertLead(leadId: string | null) {
+async function assertLead(user: SessionUser, leadId: string | null) {
   if (!leadId) return;
-  const lead = await db.lead.findFirst({ where: { id: leadId, deletedAt: null }, select: { id: true } });
+  const lead = await db.lead.findFirst({ where: { AND: [wipScope(user), { id: leadId }] }, select: { id: true } });
   if (!lead) throw new UserError("The linked WIP row no longer exists");
 }
 
@@ -56,7 +57,7 @@ export const raiseInvoiceAction = defineAction({
   authorize: (user) => can(user, "create", { type: "invoice" }),
   handler: async ({ user, input, meta }) => {
     await assertBrokersActive(input.brokers);
-    await assertLead(input.leadId);
+    await assertLead(user, input.leadId);
     const inv = await db.$transaction(async (tx) => {
       const created = await createDocument(tx, user, "INVOICE", input);
       await auditDocument(tx, user, created, `${user.name} raised an invoice for ${created.payeeName}`, meta, true);
@@ -74,7 +75,7 @@ export const createProformaAction = defineAction({
   authorize: (user) => can(user, "create", { type: "invoice" }),
   handler: async ({ user, input, meta }) => {
     await assertBrokersActive(input.brokers);
-    await assertLead(input.leadId);
+    await assertLead(user, input.leadId);
     const pf = await db.$transaction(async (tx) => {
       const created = await createDocument(tx, user, "PROFORMA", input, { validityDays: input.validityDays });
       await auditDocument(tx, user, created, `${user.name} created proforma ${created.number} for ${created.payeeName}`, meta);
@@ -91,6 +92,7 @@ export const convertProformaAction = defineAction({
   handler: async ({ user, input, meta }) => {
     const pf = await db.invoice.findFirst({ where: { id: input.id, type: "PROFORMA" }, include: invoiceInclude });
     if (!pf) throw new UserError("Proforma not found");
+    assertCan(user, "create", { type: "invoice", createdById: pf.createdById, brokerUserIds: brokerUserIdsOf(pf) });
     if (pf.status !== "OPEN") throw new UserError(`${pf.number} has already been ${pf.status === "CONVERTED" ? "converted" : "cancelled"}`);
     if (!pf.gstin) throw new UserError("Add the payee's GSTIN before converting");
     const inv = await db.$transaction(async (tx) => {
@@ -284,10 +286,11 @@ export const issueCreditNoteAction = defineAction({
 
 export const emailDocumentAction = defineAction({
   schema: z.object({ id: z.uuid() }),
-  authorize: (user) => has(user, "invoices.create"),
+  authorize: (user) => can(user, "create", { type: "invoice" }),
   handler: async ({ user, input, meta }) => {
     const inv = await db.invoice.findUnique({ where: { id: input.id }, include: invoiceInclude });
     if (!inv) throw new UserError("Document not found");
+    assertCan(user, "create", { type: "invoice", createdById: inv.createdById, brokerUserIds: brokerUserIdsOf(inv) });
     const company = env().COMPANY_LEGAL_NAME;
     const kind = inv.type === "PROFORMA" ? "proforma invoice" : inv.type === "CREDIT_NOTE" ? "credit note" : "invoice";
     const mail = documentEmail({

@@ -62,6 +62,7 @@ export function quickCreateFor(user: SessionUser): QuickCreateItem[] {
     { label: "Follow-up", icon: "phone", href: "/follow-ups?new=followup", allowed: can(user, "create", { type: "followup" }) },
     { label: "Meeting", icon: "bizdev", href: "/business-development?new=1", allowed: can(user, "create", { type: "bd" }) },
     { label: "Book cab", icon: "car", href: "/vehicles", allowed: can(user, "create", { type: "cab" }) },
+    { label: "Raise invoice", icon: "invoice", href: "/invoices", allowed: can(user, "create", { type: "invoice" }) },
     { label: "Expense", icon: "finance", href: "/finance?expense=1", allowed: can(user, "record", { type: "finance" }) },
   ];
   return items.filter((i) => i.allowed).map(({ allowed: _a, ...i }) => i);

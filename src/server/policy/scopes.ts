@@ -32,6 +32,15 @@ export function followUpScope(u: SessionUser): Prisma.FollowUpWhereInput {
   return { ...base, OR: [{ ownerId: u.id }, { createdById: u.id }] };
 }
 
+export function ownInvoiceScope(u: SessionUser): Prisma.InvoiceWhereInput {
+  return { OR: [{ createdById: u.id }, { brokers: { some: { userId: u.id } } }] };
+}
+
+export function invoiceScope(u: SessionUser): Prisma.InvoiceWhereInput {
+  if (has(u, "invoices.view_all")) return {};
+  return ownInvoiceScope(u);
+}
+
 /** Restricted activity is shown to people who may see that whole module, not just their own records. */
 const FEED_MODULES: Record<string, PermissionKey> = { WIP: "wip.view_all", "Business Development": "bd.view_all", Tasks: "tasks.view_all" };
 

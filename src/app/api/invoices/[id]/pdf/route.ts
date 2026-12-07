@@ -3,7 +3,8 @@ import { getApiUser } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { logger } from "@/server/logger";
 import { invoicePdf } from "@/server/pdf/documents";
-import { has } from "@/server/policy";
+import { can } from "@/server/policy";
+import { invoiceScope } from "@/server/policy/scopes";
 import { LIMITS, rateLimit } from "@/server/rate-limit";
 import { metaFromHeaders } from "@/server/request";
 
@@ -11,12 +12,12 @@ import { metaFromHeaders } from "@/server/request";
 export async function GET(req: Request, ctx: RouteContext<"/api/invoices/[id]/pdf">) {
   const user = await getApiUser();
   if (!user) return Response.json({ error: "Please sign in again." }, { status: 401 });
-  if (!has(user, "invoices.view")) return Response.json({ error: "Not found" }, { status: 404 });
+  if (!can(user, "view", { type: "invoice" })) return Response.json({ error: "Not found" }, { status: 404 });
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Not found" }, { status: 404 });
   const limit = await rateLimit(`pdf:${user.id}`, LIMITS.pdfPerUser.limit, LIMITS.pdfPerUser.windowSec);
   if (!limit.ok) return Response.json({ error: "Too many PDFs at once. Try again in a few minutes." }, { status: 429, headers: { "retry-after": String(limit.retryAfterSec) } });
-  const exists = await db.invoice.findUnique({ where: { id }, select: { id: true, number: true } });
+  const exists = await db.invoice.findFirst({ where: { AND: [invoiceScope(user), { id }] }, select: { id: true, number: true } });
   if (!exists) return Response.json({ error: "Not found" }, { status: 404 });
   try {
     const { filename, bytes } = await invoicePdf(id);

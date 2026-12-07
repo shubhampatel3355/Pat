@@ -8,7 +8,15 @@ async function foreignIds() {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
-    const invoice = await db.query<{ id: string }>("SELECT id FROM invoices WHERE type = 'INVOICE' LIMIT 1");
+    const invoice = await db.query<{ id: string }>(
+      `SELECT i.id FROM invoices i
+       JOIN users emp ON emp.email = $1
+       WHERE i.type = 'INVOICE'
+         AND i.created_by_id <> emp.id
+         AND NOT EXISTS (SELECT 1 FROM invoice_brokers b WHERE b.invoice_id = i.id AND b.user_id = emp.id)
+       LIMIT 1`,
+      [E2E.employee.email],
+    );
     const colleague = await db.query<{ id: string }>("SELECT id FROM users WHERE email = $1", ["karthik@patmichaels.in"]);
     return { invoiceId: invoice.rows[0]!.id, colleagueId: colleague.rows[0]!.id };
   } finally {
@@ -23,14 +31,18 @@ test.describe("employee access", () => {
   });
 
   test("restricted pages show 'Not available' and nothing of the page", async ({ page }) => {
-    for (const path of ["/finance", "/invoices", "/teams", "/settings", "/vault/pm", "/vault/client"]) {
+    for (const path of ["/finance", "/teams", "/settings", "/vault/pm", "/vault/client"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { name: "Not available" }), path).toBeVisible();
       await expect(page.getByRole("link", { name: "Back to dashboard" })).toBeVisible();
     }
-    // The menu doesn't offer them either.
+    // The menu doesn't offer them either, while Invoice is available.
     const menu = page.getByRole("navigation", { name: "Main" });
-    for (const label of ["Finance", "Invoice", "Payroll", "Teams", "Settings"]) await expect(menu.getByRole("link", { name: label, exact: true })).toHaveCount(0);
+    for (const label of ["Finance", "Payroll", "Teams", "Settings"]) await expect(menu.getByRole("link", { name: label, exact: true })).toHaveCount(0);
+    await expect(menu.getByRole("link", { name: "Invoice", exact: true })).toHaveCount(1);
+    await page.goto("/invoices");
+    await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+    await expect(page.locator('section[aria-label="Raise invoice"]')).toBeVisible();
   });
 
   test("restricted APIs refuse the employee", async ({ page }) => {
