@@ -35,6 +35,7 @@ export default defineConfig({
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,
         timeout: 120_000,
-        env: { APP_URL: baseURL, PORT: String(port) },
+        // FINANCE_EMAIL matches E2E_FINANCE_EMAIL in tests/e2e/helpers.ts.
+        env: { APP_URL: baseURL, PORT: String(port), FINANCE_EMAIL: "finance@e2e.test" },
       },
 });

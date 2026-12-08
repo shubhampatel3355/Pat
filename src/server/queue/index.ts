@@ -21,6 +21,8 @@ export interface EmailJob {
   text: string;
   replyTo?: string;
   attachments?: AttachmentSpec[];
+  /** Send from this person's own mailbox when possible (see sendMail); otherwise from the system address on their behalf. */
+  sendAs?: { address: string; name: string };
   /** Audit context for "email sent" entries. */
   audit?: { module: string; entityType?: string; entityId?: string };
 }

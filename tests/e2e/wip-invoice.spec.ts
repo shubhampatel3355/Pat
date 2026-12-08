@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import pg from "pg";
 import { E2E } from "./accounts";
-import { attachmentsOfMailTo, expectPdf, signIn, skipIntro } from "./helpers";
+import { attachmentsOfMailTo, E2E_FINANCE_EMAIL, expectPdf, mailTo, signIn, skipIntro } from "./helpers";
 
 test.beforeEach(async ({ page, baseURL }) => skipIntro(page, baseURL!));
 
@@ -105,6 +105,9 @@ test("an employee raises their own invoice and sees only their own", async ({ pa
   await form.getByPlaceholder("11,50,000").fill("250000");
   await form.getByRole("button", { name: "Raise invoice" }).click();
   await expect(page.getByText(`raised to ${payee}`)).toBeVisible();
+
+  // Finance hears about it, with the PDF, sent for the employee (from their own mailbox when Microsoft 365 is set up)
+  await expect.poll(() => mailTo(E2E_FINANCE_EMAIL, payee), { timeout: 60_000 }).toEqual({ attachments: 1, sentFor: E2E.employee.email });
 
   // Their invoice is listed and opens as a PDF; a colleague's is not listed
   const rows = page.locator('[role="row"][id^="inv-"]');

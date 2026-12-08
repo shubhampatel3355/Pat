@@ -331,6 +331,68 @@ ORDER BY created_on DESC LIMIT 20;
 restart. Add the SPF, DKIM and DMARC records that Hostinger Email shows in hPanel → Emails → DNS settings, or invoices
 and payslips will land in spam. Once a test invoice email arrives, set `AUTH_OTP_FOR_ADMINS=true` and restart.
 
+## Email from each person's own mailbox (Microsoft 365)
+
+When someone raises an invoice, or converts a proforma into one, the app emails the finance department (`FINANCE_EMAIL`)
+with the PDF attached. The email comes **from that person's own Microsoft 365 mailbox**, and a copy lands in their Sent
+Items. To do this, the app uses Microsoft Graph with one Entra app registration that an IT admin sets up once. Nobody's
+password is stored.
+
+1. **Register the app.** Go to [entra.microsoft.com](https://entra.microsoft.com) → Applications → App registrations →
+   New registration.
+   - Name: "Pat Michaels OS mail".
+   - Supported account types: "this organizational directory only".
+   - Redirect URI: none.
+
+   From the overview page, note the **Application (client) ID** and the **Directory (tenant) ID**.
+2. **Allow it to send mail.** Go to API permissions → Add a permission → Microsoft Graph → **Application** permissions →
+   `Mail.Send`. Then click **Grant admin consent**.
+3. **Create a secret.** Go to Certificates & secrets → New client secret. Copy its **Value** (not the Secret ID) straight
+   into Coolify; it isn't shown again. Put its expiry date in a calendar: once it expires, mail falls back as described
+   below until a new secret is set.
+4. **Limit who it can send as.** On its own, step 2 lets the app send as *any* mailbox in the tenant. To restrict it:
+   1. In the Exchange admin center, create a mail-enabled security group (e.g. `os-senders@patmichaels.com`).
+   2. Add everyone who uses the OS to the group. If `MAIL_DRIVER=graph`, also add the `MAIL_FROM` mailbox.
+   3. In Exchange Online PowerShell, create the policy and test it:
+
+      ```powershell
+      Connect-ExchangeOnline
+      New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId os-senders@patmichaels.com `
+        -AccessRight RestrictAccess -Description "Pat Michaels OS sends only as staff"
+      Test-ApplicationAccessPolicy -Identity someone@patmichaels.com -AppId <client-id>   # AccessCheckResult: Granted
+      ```
+
+   The policy can take up to an hour to apply. If your admin prefers RBAC for Applications, they can use it instead:
+   assign the "Application Mail.Send" role, scoped to the group, and skip step 2.
+5. **Coolify → Environment Variables:**
+   - Set `MS_GRAPH_TENANT_ID`, `MS_GRAPH_CLIENT_ID`, `MS_GRAPH_CLIENT_SECRET` and `FINANCE_EMAIL`.
+   - If staff mailboxes aren't all on `patmichaels.com`, also set `MAIL_SEND_AS_DOMAINS` (comma-separated).
+   - Redeploy.
+6. **Teams:** each person's registered email must be their own mailbox on one of those domains.
+7. **DNS for `patmichaels.com`:**
+   - **SPF:** the domain must have exactly one SPF record. With two, receiving servers reject the SPF check for all of
+     the domain's mail. Merge every `include:` into one TXT record, e.g.
+     `v=spf1 include:spf.protection.outlook.com include:_spf.mail.hostinger.com ~all`.
+   - **DKIM:** turn it on in the Microsoft Defender portal → Email & collaboration → Policies → Email authentication
+     settings → DKIM.
+
+How each case is handled:
+
+| Situation | What happens |
+|-----------|--------------|
+| Person's address is on a `MAIL_SEND_AS_DOMAINS` domain and covered by the policy | Sent from their mailbox and saved to their Sent Items |
+| Address on another domain (e.g. Gmail), or the three `MS_GRAPH_*` variables are not set | Sent from `MAIL_FROM` as "Name via Pat Michaels OS", with Reply-To set to the person |
+| Microsoft refuses the mailbox (no mailbox or licence, not in the group, expired secret) | Same as the row above, and the log shows `couldn't send from the person's mailbox` |
+| Microsoft is unreachable or throttling | The queue retries later (up to 6 times), still from the person's mailbox |
+
+Each send is recorded in the invoice's activity, e.g. "Email “Invoice PM/26-27/0014 raised — …” sent to finance@… from
+asha@patmichaels.com".
+
+To check it works, raise a test invoice. The email should appear in the raiser's Sent Items and in the finance inbox.
+
+With `MAIL_DRIVER=graph`, every other email (invites, resets, invoices to clients) also goes out through Microsoft 365,
+from the `MAIL_FROM` mailbox, and the `SMTP_*` variables aren't needed.
+
 ## 8. Continuous deployment
 
 `.github/workflows/ci.yml` runs typecheck, lint, unit tests and a dependency audit on every push. It then builds the same

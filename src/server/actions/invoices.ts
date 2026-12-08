@@ -52,6 +52,41 @@ async function auditDocument(tx: Tx, user: SessionUser, inv: InvoiceRow, text: s
   });
 }
 
+/**
+ * Tells the finance department about a new invoice, with the PDF, from the raiser's own mailbox (see sendMail for when
+ * that isn't possible). Queued in the same transaction, so it goes only if the invoice is saved. Off without FINANCE_EMAIL.
+ */
+async function notifyFinance(tx: Tx, user: SessionUser, inv: InvoiceRow) {
+  const e = env();
+  if (!e.FINANCE_EMAIL) return;
+  const mail = documentEmail({
+    greetingName: "Finance team",
+    heading: `Invoice ${inv.number} raised`,
+    lines: [
+      `I've raised invoice ${inv.number} to ${inv.payeeName}${inv.gstin ? ` (GSTIN ${inv.gstin})` : ""}, dated ${formatDate(inv.issueDate.toISOString().slice(0, 10))}.`,
+      `Fees ${formatINR(toPaise(inv.feesPaise))} · total ${formatINR(toPaise(inv.totalPaise))} incl. GST · payment terms: ${inv.paymentTerms}.`,
+      ...(inv.narration ? [`For: ${inv.narration}`] : []),
+      ...(inv.brokers.length ? [`Brokers: ${inv.brokers.map((b) => `${brokerName(b)} (${b.sharePct}%)`).join(", ")}.`] : []),
+      "The invoice is attached.",
+      `Regards,\n${user.name}`,
+    ],
+    cta: { label: "Open the invoice", url: `${e.APP_URL.replace(/\/$/, "")}/invoices?focus=${inv.id}` },
+  });
+  await enqueue(
+    QUEUES.email,
+    {
+      to: e.FINANCE_EMAIL,
+      subject: `Invoice ${inv.number} raised — ${inv.payeeName}`,
+      html: mail.html,
+      text: mail.text,
+      sendAs: { address: user.email, name: user.name },
+      attachments: [{ kind: "invoice-pdf", invoiceId: inv.id }],
+      audit: { module: "Invoices", entityType: "Invoice", entityId: inv.id },
+    },
+    { tx },
+  );
+}
+
 export const raiseInvoiceAction = defineAction({
   schema: invoiceInputSchema,
   authorize: (user) => can(user, "create", { type: "invoice" }),
@@ -63,6 +98,7 @@ export const raiseInvoiceAction = defineAction({
       await auditDocument(tx, user, created, `${user.name} raised an invoice for ${created.payeeName}`, meta, true);
       if (created.leadId) await advanceLeadRemark(tx, user, created.leadId, "INVOICE_RAISED", `invoice ${created.number}`, meta);
       await notify(tx, brokerUserIdsOf(created), { kind: "invoice", text: `Invoice ${created.number} raised to ${created.payeeName}`, href: `/invoices?focus=${created.id}` }, user.id);
+      await notifyFinance(tx, user, created);
       return created;
     });
     refresh();
@@ -119,6 +155,7 @@ export const convertProformaAction = defineAction({
       );
       await auditDocument(tx, user, created, `${user.name} converted ${pf.number} to invoice ${created.number}`, meta, true);
       if (created.leadId) await advanceLeadRemark(tx, user, created.leadId, "INVOICE_RAISED", `invoice ${created.number}`, meta);
+      await notifyFinance(tx, user, created);
       return created;
     });
     refresh();

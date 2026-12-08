@@ -27,13 +27,13 @@ async function handleEmail(job: EmailJob) {
     if (!resolver) throw new Error(`No attachment renderer registered for ${spec.kind}`);
     attachments.push(await resolver(spec));
   }
-  await sendMail({ to: job.to, subject: job.subject, html: job.html, text: job.text, replyTo: job.replyTo, attachments });
+  const { from } = await sendMail({ to: job.to, subject: job.subject, html: job.html, text: job.text, replyTo: job.replyTo, attachments, sendAs: job.sendAs });
   if (job.audit) {
     await writeAudit(db, {
       actor: null,
       module: job.audit.module as never,
       action: "email",
-      text: `Email “${job.subject}” sent to ${job.to}`,
+      text: `Email “${job.subject}” sent to ${job.to}${job.sendAs ? ` from ${from}` : ""}`,
       entityType: job.audit.entityType,
       entityId: job.audit.entityId,
     });

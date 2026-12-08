@@ -7,6 +7,7 @@ import { labelOf, PERMISSION_DEFS, requirementOf, type PermissionDef } from "@/l
 import { initialsOf } from "../auth/session";
 import { companyProfile } from "../company";
 import { db } from "../db";
+import { graphConfigured } from "../email/graph";
 import { env } from "../env";
 import { has, type SessionUser } from "../policy";
 import { permissionsForRole } from "../policy/permissions";
@@ -126,14 +127,19 @@ export interface IntegrationCard {
 /** What is wired up, read from the server configuration (changed by redeploying with new variables). */
 export function integrationCards(): IntegrationCard[] {
   const e = env();
+  const staffMailboxes = graphConfigured(e) ? ` · staff on ${e.MAIL_SEND_AS_DOMAINS} send from their own mailbox` : "";
+  const finance = e.FINANCE_EMAIL ? ` · new invoices to ${e.FINANCE_EMAIL}` : "";
   const cards: IntegrationCard[] = [
     {
       mono: "SM",
       name: "Email delivery",
-      kind: "SMTP",
+      kind: e.MAIL_DRIVER === "graph" ? "Microsoft 365" : graphConfigured(e) ? "SMTP + Microsoft 365" : "SMTP",
       description: "Invoices, payslips, invites, password resets and reminders.",
-      status: e.MAIL_DRIVER === "smtp" ? "Connected" : "Development",
-      detail: e.MAIL_DRIVER === "smtp" ? `${e.SMTP_HOST}:${e.SMTP_PORT} · from ${e.MAIL_FROM}` : "Writing emails to .local/mail",
+      status: e.MAIL_DRIVER === "file" ? "Development" : "Connected",
+      detail:
+        e.MAIL_DRIVER === "file"
+          ? `Writing emails to .local/mail${finance}`
+          : `${e.MAIL_DRIVER === "graph" ? "Microsoft Graph" : `${e.SMTP_HOST}:${e.SMTP_PORT}`} · from ${e.MAIL_FROM}${staffMailboxes}${finance}`,
     },
     {
       mono: "S3",

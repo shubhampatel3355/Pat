@@ -45,6 +45,31 @@ export async function attachmentsOfMailTo(to: string): Promise<number | null> {
   return mail.attachments?.length ?? 0;
 }
 
+/** The finance address e2e servers run with (playwright.config.ts and the CI container). */
+export const E2E_FINANCE_EMAIL = "finance@e2e.test";
+
+/**
+ * The newest email to `to` whose subject contains `subject`, or null while none has arrived: how many attachments it
+ * has, and who it was sent for. With the file driver that's the person it would come from; through Mailpit (no
+ * Microsoft 365 in CI) it's the Reply-To of the "Name via Pat Michaels OS" fallback.
+ */
+export async function mailTo(to: string, subject: string): Promise<{ attachments: number; sentFor: string | null } | null> {
+  const mailpit = process.env.MAILPIT_URL;
+  if (mailpit) {
+    const res = await fetch(`${mailpit}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}`);
+    const body = (await res.json()) as { messages: { Subject: string; Attachments: number; ReplyTo?: { Address: string }[] }[] };
+    const m = body.messages.find((msg) => msg.Subject.includes(subject));
+    return m ? { attachments: m.Attachments, sentFor: m.ReplyTo?.[0]?.Address ?? null } : null;
+  }
+  const dir = path.join(process.cwd(), ".local", "mail");
+  const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(`-${to}.json`)).sort().reverse();
+  for (const f of files) {
+    const mail = JSON.parse(await readFile(path.join(dir, f), "utf8")) as { subject: string; attachments?: string[]; sendAs?: { address: string } };
+    if (mail.subject.includes(subject)) return { attachments: mail.attachments?.length ?? 0, sentFor: mail.sendAs?.address ?? null };
+  }
+  return null;
+}
+
 export function expectPdf(bytes: Buffer) {
   expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
   expect(bytes.length).toBeGreaterThan(5_000);

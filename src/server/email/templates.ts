@@ -66,8 +66,8 @@ export function passwordResetEmail(input: { name: string; link: string; expiresM
   };
 }
 
-export function documentEmail(input: { greetingName: string; heading: string; lines: string[]; footnote?: string }) {
-  return render({ preheader: input.heading, heading: input.heading, paragraphs: [`Dear ${input.greetingName},`, ...input.lines], footnote: input.footnote });
+export function documentEmail(input: { greetingName: string; heading: string; lines: string[]; footnote?: string; cta?: { label: string; url: string } }) {
+  return render({ preheader: input.heading, heading: input.heading, paragraphs: [`Dear ${input.greetingName},`, ...input.lines], cta: input.cta, footnote: input.footnote });
 }
 
 export function reminderEmail(input: { name: string; what: string; when: string; link: string }) {

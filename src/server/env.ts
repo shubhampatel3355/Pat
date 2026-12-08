@@ -55,13 +55,22 @@ const schema = z
     S3_SSE: z.enum(["", "AES256"]).default(""),
     UPLOAD_MAX_MB: z.coerce.number().positive().max(100).default(25),
 
-    MAIL_DRIVER: z.enum(["smtp", "file"]).default("smtp"),
+    /** smtp = SMTP_* below; graph = Microsoft 365 via MS_GRAPH_* (the system mailbox is MAIL_FROM's address); file = development. */
+    MAIL_DRIVER: z.enum(["smtp", "graph", "file"]).default("smtp"),
     MAIL_FROM: z.string().default("Pat Michaels OS <no-reply@patmichaels.in>"),
     SMTP_HOST: optionalString,
     SMTP_PORT: z.coerce.number().int().positive().default(587),
     SMTP_SECURE: bool(false),
     SMTP_USER: optionalString,
     SMTP_PASSWORD: optionalString,
+    /** Entra app registration with Graph Mail.Send (application). Lets mail go out from staff's own mailboxes; docs/DEPLOY.md. */
+    MS_GRAPH_TENANT_ID: optionalString,
+    MS_GRAPH_CLIENT_ID: optionalString,
+    MS_GRAPH_CLIENT_SECRET: optionalString,
+    /** Comma-separated domains whose mailboxes live in that Microsoft 365 tenant; other addresses send from MAIL_FROM. */
+    MAIL_SEND_AS_DOMAINS: z.string().default("patmichaels.com"),
+    /** The finance department's address: told (from the raiser's own mailbox) whenever an invoice is raised. Empty = off. */
+    FINANCE_EMAIL: optionalString.pipe(z.email("FINANCE_EMAIL must be an email address").optional()),
 
     COMPANY_LEGAL_NAME: z.string().default("Pat Michaels Developers LLP"),
     COMPANY_SHORT_NAME: z.string().default("Pat Michaels"),
@@ -116,6 +125,13 @@ const schema = z
     }
     if (env.MAIL_DRIVER === "smtp" && !env.SMTP_HOST) {
       ctx.addIssue({ code: "custom", path: ["SMTP_HOST"], message: "SMTP_HOST is required when MAIL_DRIVER=smtp" });
+    }
+    const graphKeys = ["MS_GRAPH_TENANT_ID", "MS_GRAPH_CLIENT_ID", "MS_GRAPH_CLIENT_SECRET"] as const;
+    const graphSet = graphKeys.filter((k) => env[k]);
+    if (env.MAIL_DRIVER === "graph" || graphSet.length > 0) {
+      for (const key of graphKeys) {
+        if (!env[key]) ctx.addIssue({ code: "custom", path: [key], message: env.MAIL_DRIVER === "graph" ? `${key} is required when MAIL_DRIVER=graph` : "Set all three MS_GRAPH_* variables, or none" });
+      }
     }
     if (isProd && env.MAIL_DRIVER === "file") {
       ctx.addIssue({ code: "custom", path: ["MAIL_DRIVER"], message: "MAIL_DRIVER=file is for development only" });
