@@ -8,12 +8,14 @@ test.beforeEach(async ({ page, baseURL }) => skipIntro(page, baseURL!));
 test.describe.configure({ mode: "serial" });
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+const isSunday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay() === 0;
 const fmt = (iso: string) => `${Number(iso.slice(8))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 
 // Requests must fall in this year: the first Monday on or after 2 January, with a holiday on the Tuesday.
@@ -25,6 +27,15 @@ const wednesday = addDays(monday, 2);
 const thursday = addDays(monday, 3);
 const friday = addDays(monday, 4);
 
+// Menstrual Leave can only be taken in the current month: an approver records one day, an employee another.
+const month = today().slice(0, 7);
+const inJanuary = month === `${year}-01`;
+let approverMensDay = inJanuary ? friday : `${month}-01`;
+while (isSunday(approverMensDay)) approverMensDay = addDays(approverMensDay, 1);
+let ownMensDay = addDays(approverMensDay, 1);
+while (isSunday(ownMensDay)) ownMensDay = addDays(ownMensDay, 1);
+const monthName = `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${year}`;
+
 async function openLeave(page: Page) {
   // Approvers have it in the menu (opened by address, so the pointer doesn't leave the menu rail expanded).
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Leave Management", exact: true })).toHaveAttribute("href", "/leave");
@@ -32,13 +43,13 @@ async function openLeave(page: Page) {
   await expect(page.getByRole("heading", { name: "Leave Management", exact: true })).toBeVisible();
 }
 
-async function newRequest(page: Page, r: { employee: string; type?: string; from: string; to: string; reason?: string }) {
+async function newRequest(page: Page, r: { employee: string; type?: string; from: string; to?: string; reason?: string }) {
   await page.getByRole("button", { name: "New request" }).click();
   const drawer = page.getByRole("dialog", { name: "New leave request" });
   await drawer.getByLabel("Employee").selectOption({ label: r.employee });
   if (r.type) await drawer.getByLabel("Leave type").selectOption({ label: r.type });
   await drawer.getByLabel("From").fill(r.from);
-  await drawer.getByLabel("To", { exact: true }).fill(r.to);
+  if (r.to !== undefined) await drawer.getByLabel("To", { exact: true }).fill(r.to);
   if (r.reason !== undefined) await drawer.getByLabel("Reason").fill(r.reason);
   return drawer;
 }
@@ -146,12 +157,38 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(history.getByRole("button", { name: "Save details" })).toBeHidden();
   await history.getByRole("button", { name: "Close" }).click();
 
-  const mens = await newRequest(page, { employee: "Neha Sharma · Sales", type: "Menstrual Leave", from: friday, to: friday });
+  // It's one day, in the current month: a month that has ended has lapsed.
+  const mens = await newRequest(page, { employee: "Neha Sharma · Sales", type: "Menstrual Leave", from: inJanuary ? approverMensDay : friday });
   await expect(mens.getByLabel("Reason")).toHaveCount(0);
   await expect(mens.getByText(/^Paid, 1 day credited per month/)).toBeVisible();
+  await expect(mens.getByLabel("To", { exact: true })).toBeDisabled();
+  if (!inJanuary) {
+    await mens.getByRole("button", { name: "Submit request" }).click();
+    await expect(mens.getByText(`Menstrual Leave lapses at month end. Pick a date in ${monthName}`)).toBeVisible();
+    await mens.getByLabel("From").fill(approverMensDay);
+  }
+  await expect(mens.getByLabel("To", { exact: true })).toHaveValue(approverMensDay);
   await mens.getByRole("button", { name: "Submit request" }).click();
   await expect(mens).toBeHidden();
   await expect(page.getByRole("article", { name: "Neha Sharma, Menstrual Leave, Pending" })).toContainText("No reason needed");
+  // Rejected, so Neha can take this month's day herself (the next test).
+  await page.getByRole("button", { name: "Reject Neha Sharma's Menstrual Leave" }).click();
+  await page.getByRole("dialog", { name: "Reject leave request" }).getByRole("button", { name: "Reject request" }).click();
+  await expect(page.getByText("All caught up. No requests are waiting for approval.")).toBeVisible();
+
+  // Employee details need Male or Female, and a man is never offered Menstrual Leave.
+  await page.goto("/teams");
+  await page.getByRole("button", { name: "Edit Karthik Iyer" }).click();
+  const member = page.getByRole("dialog", { name: "Karthik Iyer" });
+  await member.getByRole("button", { name: "Save changes" }).click();
+  await expect(member.getByText("Choose Male or Female")).toBeVisible();
+  await member.getByLabel("Gender").selectOption({ label: "Male" });
+  await member.getByRole("button", { name: "Save changes" }).click();
+  await expect(member).toBeHidden();
+  await openLeave(page);
+  const karthik = await newRequest(page, { employee: "Karthik Iyer", from: monday });
+  await expect(karthik.getByLabel("Leave type").locator("option")).toHaveText(["Casual Leave"]);
+  await expect(karthik.getByText(/offered once/)).toHaveCount(0);
 });
 
 test("employees apply for their own leave and see their balances and history", async ({ page, browser, baseURL }) => {
@@ -162,12 +199,12 @@ test("employees apply for their own leave and see their balances and history", a
   await page.goto("/leaves");
   await expect(page.getByRole("heading", { name: "Leaves", exact: true })).toBeVisible();
 
-  // What the approvers recorded: 2 days of Casual Leave taken, Menstrual Leave in January waiting for a decision.
+  // What the approvers recorded: 2 days of Casual Leave taken, and a Menstrual Leave day that was rejected.
   const balances = page.getByRole("list", { name: "Leave balances" });
   await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 available" })).toContainText("of 12 days · 2 taken");
   const history = page.getByRole("list", { name: "Your leave requests" });
   await expect(history.getByRole("listitem").filter({ hasText: fmt(monday) })).toContainText("Casual Leave · 2 days");
-  await expect(history.getByRole("listitem").filter({ hasText: fmt(friday) })).toContainText("Pending");
+  await expect(history.getByRole("listitem").filter({ hasText: fmt(approverMensDay) })).toContainText("Rejected");
 
   // Casual Leave needs no reason from the employee, and waits for an approver.
   const from = addDays(monday, 14);
@@ -193,16 +230,7 @@ test("employees apply for their own leave and see their balances and history", a
   // Menstrual Leave is one paid day in the current month, approved at once.
   await page.getByLabel("Leave type").selectOption({ label: "Menstrual Leave" });
   await expect(page.getByLabel("Reason (optional)")).toHaveCount(0);
-  const month = today().slice(0, 7);
-  if (month === `${year}-01`) {
-    // January already has the day the approvers recorded.
-    await page.getByLabel("From").fill(today());
-    await page.getByRole("button", { name: "Submit leave request" }).click();
-    await expect(page.getByText("Menstrual Leave for January is already taken")).toBeVisible();
-    return;
-  }
-  let day = `${month}-01`;
-  while (new Date(`${day}T00:00:00Z`).getUTCDay() === 0) day = addDays(day, 1);
+  const day = ownMensDay;
   await page.getByLabel("From").fill(day);
   await expect(page.getByLabel("To", { exact: true })).toHaveValue(day);
   await page.getByRole("button", { name: "Submit leave request" }).click();

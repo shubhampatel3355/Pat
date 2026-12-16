@@ -4,8 +4,9 @@
  * - A leave day is any day in the range except Sundays and company holidays.
  * - Balances accrue monthly: min(annual quota, monthly credit × months so far this year), plus what carried in
  *   from last year for carry-forward types. Pending days are held against the balance.
- * - Menstrual Leave (code MENSTRUAL) is 1 paid day a calendar month: it can't span two months, unused days lapse
- *   at month end, it needs no reason, and approvers only ever see it as "Menstrual Leave".
+ * - Menstrual Leave (code MENSTRUAL) is 1 paid day a calendar month, for women only: it's taken one day at a time in
+ *   the current month, unused days lapse at month end (12 a year at most, none carried), it needs no reason, and
+ *   approvers only ever see it as "Menstrual Leave".
  */
 import { addDaysIso, formatDate } from "./dates";
 
@@ -14,7 +15,7 @@ export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export const MENSTRUAL_CODE = "MENSTRUAL";
 export const MENSTRUAL_RULE =
-  "Paid, 1 day credited per month. Unused days lapse at month end and do not carry into the next year. Approvers see this only as “Menstrual Leave”.";
+  "Paid, 1 day credited per month and taken one day at a time in that month. Unused days lapse at month end and do not carry into the next year. Approvers see this only as “Menstrual Leave”.";
 
 /** Colours for new leave types, in order (Menstrual Leave keeps its own purple). */
 export const LEAVE_PALETTE = ["#0E7C86", "#B5446E", "#7A6A1C", "#4B5FBF", "#A8641B", "#2C7A5F"] as const;
@@ -167,8 +168,8 @@ export interface RequestDraft {
 
 /**
  * Who is filing: an approver adding leave for someone ("approver"), or an employee applying for their own ("self").
- * Employees may leave the reason out, and take Menstrual Leave one day at a time in the current month, where it is
- * approved at once. Approvers add a reason, and may record Menstrual Leave for any month of the year.
+ * Employees may leave the reason out (their own Menstrual Leave is approved at once); approvers add one. Either way
+ * Menstrual Leave is one day in the current month: a month that has ended has lapsed, and next month's isn't credited yet.
  */
 export type FiledBy = "approver" | "self";
 
@@ -181,7 +182,7 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
   const self = by === "self";
   if (!t) return self ? "No leave types are set up yet" : "Add a leave type first (Leave types tab)";
   if (t.gender && d.employee.gender !== t.gender) {
-    if (!d.employee.gender && !self) return `${t.name} is for ${GENDER_LABEL[t.gender].toLowerCase()} employees only. Set ${d.employee.name}'s gender first (open their leave history)`;
+    if (!d.employee.gender && !self) return `${t.name} is for ${GENDER_LABEL[t.gender].toLowerCase()} employees only. Set ${d.employee.name}'s gender first (in Teams, or in their leave history)`;
     return `${t.name} is available to ${GENDER_LABEL[t.gender].toLowerCase()} employees only`;
   }
   if (!d.from || !d.to) return "Choose the from and to dates";
@@ -194,16 +195,11 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
     return self ? "You already have leave on those dates" : `${d.employee.name} already has leave on those dates`;
   }
   if (isMenstrual(t)) {
-    const ym = d.from.slice(0, 7);
-    if (self) {
-      const month = `${MONTH_NAMES[Number(book.month.slice(5)) - 1]} ${book.year}`;
-      if (d.from !== d.to) return "Menstrual Leave is taken one day at a time";
-      if (ym !== book.month) return `Menstrual Leave lapses at month end. Pick a date in ${month}`;
-      if (book.available(t, d.employee.id, ym).left < 1) return `Menstrual Leave for ${MONTH_NAMES[Number(ym.slice(5)) - 1]} is already taken`;
-      return null;
-    }
-    if (ym !== d.to.slice(0, 7)) return "Menstrual Leave cannot span two months, because unused days lapse at month end";
-    if (days > book.available(t, d.employee.id, ym).left) return "Menstrual Leave is 1 paid day per month. Unused days lapse at month end.";
+    const month = MONTH_NAMES[Number(book.month.slice(5)) - 1];
+    if (d.from !== d.to) return "Menstrual Leave is taken one day at a time";
+    if (d.from.slice(0, 7) !== book.month) return `Menstrual Leave lapses at month end. Pick a date in ${month} ${book.year}`;
+    const avail = book.available(t, d.employee.id, book.month);
+    if (avail.left < 1) return `${self ? "" : `${d.employee.name}'s `}Menstrual Leave for ${month} is already ${avail.held ? "requested" : "taken"}`;
     return null;
   }
   const left = book.available(t, d.employee.id).left;

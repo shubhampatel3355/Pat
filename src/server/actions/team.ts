@@ -47,6 +47,7 @@ export const inviteMemberAction = defineAction({
       const created = await tx.user.create({
         data: {
           name: input.name,
+          gender: input.gender,
           email: input.email,
           phone: input.phone,
           title: input.title || null,
@@ -65,7 +66,7 @@ export const inviteMemberAction = defineAction({
         text: `${user.name} added ${created.name} to the team`,
         entityType: "User",
         entityId: created.id,
-        after: { name: created.name, email: created.email, role: created.role, title: created.title, partnerId: created.partnerId, dateOfJoining: input.dateOfJoining, ctcAnnualPaise: ctc },
+        after: { name: created.name, gender: created.gender, email: created.email, role: created.role, title: created.title, partnerId: created.partnerId, dateOfJoining: input.dateOfJoining, ctcAnnualPaise: ctc },
         meta,
         visibility: "PUBLIC",
         feed: true,
@@ -99,6 +100,7 @@ export const updateMemberAction = defineAction({
         where: { id: before.id },
         data: {
           name: input.data.name,
+          gender: input.data.gender,
           email: input.data.email,
           phone: input.data.phone,
           title: input.data.title || null,

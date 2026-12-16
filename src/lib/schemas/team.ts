@@ -1,8 +1,9 @@
 import { z } from "../zod";
-import { email, indianMobile, isoDate, requiredText, text } from "./common";
+import { email, gender, indianMobile, isoDate, requiredText, text } from "./common";
 
 export const memberInputSchema = z.object({
   name: requiredText(80, "Enter the full name"),
+  gender,
   phone: indianMobile,
   email,
   title: text(80),

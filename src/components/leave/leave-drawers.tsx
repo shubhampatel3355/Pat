@@ -119,7 +119,16 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
       </label>
       <label className="flex flex-col gap-1.5">
         <span className={LABEL}>Leave type</span>
-        <select value={t?.id ?? ""} onChange={(ev) => set("type", ev.target.value)} className={SELECT}>
+        <select
+          value={t?.id ?? ""}
+          onChange={(ev) => {
+            const next = offered.find((x) => x.id === ev.target.value);
+            setError(null);
+            // Menstrual Leave is one day at a time.
+            setForm((f) => ({ ...f, type: ev.target.value, to: isMenstrual(next) ? f.from : f.to }));
+          }}
+          className={SELECT}
+        >
           {offered.length === 0 && <option value="">No leave types yet</option>}
           {offered.map((x) => (
             <option key={x.id} value={x.id}>
@@ -129,7 +138,7 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
         </select>
         {restricted.length > 0 && e && (
           <span className="text-xs text-muted">
-            {restricted.map((x) => x.name).join(", ")} {restricted.length === 1 ? "is" : "are"} offered once {e.name}&apos;s gender is set (in their leave history).
+            {restricted.map((x) => x.name).join(", ")} {restricted.length === 1 ? "is" : "are"} offered once {e.name}&apos;s gender is set (in Teams, or in their leave history).
           </span>
         )}
       </label>
@@ -142,14 +151,14 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
             onChange={(ev) => {
               const from = ev.target.value;
               setError(null);
-              setForm((f) => ({ ...f, from, to: f.to < from ? from : f.to }));
+              setForm((f) => ({ ...f, from, to: f.to < from || menstrual ? from : f.to }));
             }}
             className={FIELD}
           />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>To</span>
-          <input type="date" value={form.to} min={form.from} onChange={(ev) => set("to", ev.target.value)} className={FIELD} />
+          <input type="date" value={form.to} min={form.from} disabled={menstrual} onChange={(ev) => set("to", ev.target.value)} className={`${FIELD} disabled:opacity-60`} />
         </label>
       </div>
       <div className="flex flex-col gap-0.5 rounded-[14px] bg-primary-tint px-3 py-2.5 text-[13px]">
@@ -273,10 +282,12 @@ function ProfileForm({ e, departments }: { e: LeaveEmployeeDto; departments: str
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Gender</span>
-          <select value={gender} onChange={(ev) => setGender(ev.target.value as Gender | "")} className={inputClass("light", "h-11 cursor-pointer px-3")}>
-            <option value="">Not set</option>
-            <option value="FEMALE">Female</option>
+          <select required value={gender} onChange={(ev) => setGender(ev.target.value as Gender | "")} className={inputClass("light", "h-11 cursor-pointer px-3")}>
+            <option value="" disabled>
+              Choose
+            </option>
             <option value="MALE">Male</option>
+            <option value="FEMALE">Female</option>
           </select>
         </label>
         <label className="flex flex-col gap-1.5">
@@ -289,11 +300,14 @@ function ProfileForm({ e, departments }: { e: LeaveEmployeeDto; departments: str
           </datalist>
         </label>
       </div>
-      {changed && (
-        <Button size="sm" className="self-end" loading={save.pending} onClick={() => void save.run({ userId: e.id, gender: gender || null, department: department.trim() })}>
-          Save details
-        </Button>
-      )}
+      {changed &&
+        (gender ? (
+          <Button size="sm" className="self-end" loading={save.pending} onClick={() => void save.run({ userId: e.id, gender, department: department.trim() })}>
+            Save details
+          </Button>
+        ) : (
+          <span className="self-end text-xs text-muted">Choose Male or Female to save</span>
+        ))}
     </section>
   );
 }

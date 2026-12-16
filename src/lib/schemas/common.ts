@@ -24,6 +24,9 @@ export const indianMobile = z
   .transform((s) => s.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, ""))
   .pipe(z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit mobile number"));
 
+/** Male or Female: it decides which leave types someone can take (Menstrual Leave is for women only). */
+export const gender = z.enum(["MALE", "FEMALE"], { error: "Choose Male or Female" });
+
 export const email = z.string().trim().toLowerCase().email("Enter a valid email").max(200);
 
 /** Optional phone (mobile or landline with STD code): digits only, 8–13 long, or empty. */

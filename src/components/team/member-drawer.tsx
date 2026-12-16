@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Role } from "@/generated/prisma/enums";
+import type { Gender, Role } from "@/generated/prisma/enums";
 import { paiseToInput, parseRupeesToPaise } from "@/lib/money";
 import type { MemberInput } from "@/lib/schemas/team";
 import { uploadFiles } from "@/lib/upload-client";
@@ -35,6 +35,7 @@ export function MemberDrawer(props: MemberDrawerProps) {
 function MemberForm({ open, member, partners, canSeeCtc, canMakeOwner, canUploadDocs, onClose, onSaved }: MemberDrawerProps) {
   const { show } = useToast();
   const [name, setName] = useState(member?.name ?? "");
+  const [gender, setGender] = useState<Gender | "">(member?.gender ?? "");
   const [phone, setPhone] = useState(member?.phone ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
   const [title, setTitle] = useState(member?.title ?? "");
@@ -64,12 +65,14 @@ function MemberForm({ open, member, partners, canSeeCtc, canMakeOwner, canUpload
 
   const submit = () => {
     if (name.trim().length < 2) return setError("Enter the full name");
+    if (!gender) return setError("Choose Male or Female");
     if (phone.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "").length !== 10) return setError("Enter a 10-digit mobile number");
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter a valid email");
     const ctcPaise = ctc.trim() ? parseRupeesToPaise(ctc) : null;
     if (ctc.trim() && ctcPaise === null) return setError("Enter the CTC in rupees, e.g. 9,84,000");
     const data: MemberInput = {
       name,
+      gender,
       phone,
       email,
       title,
@@ -112,10 +115,23 @@ function MemberForm({ open, member, partners, canSeeCtc, canMakeOwner, canUpload
         </>
       }
     >
-      <label className="flex flex-col gap-1.5">
-        <span className={LABEL}>Full name</span>
-        <input data-autofocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Menon" className={FIELD} />
-      </label>
+      <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-2">
+        <label className="flex flex-col gap-1.5">
+          <span className={LABEL}>Full name</span>
+          <input data-autofocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya Menon" className={FIELD} />
+        </label>
+        {/* Required: it decides which leave types they can take (Menstrual Leave is for women only). */}
+        <label className="flex flex-col gap-1.5">
+          <span className={LABEL}>Gender</span>
+          <select required value={gender} onChange={(e) => setGender(e.target.value as Gender | "")} className={inputClass("light", "h-11 cursor-pointer px-3")}>
+            <option value="" disabled>
+              Choose
+            </option>
+            <option value="MALE">Male</option>
+            <option value="FEMALE">Female</option>
+          </select>
+        </label>
+      </div>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-2">
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Mobile</span>

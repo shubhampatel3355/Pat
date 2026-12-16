@@ -1,7 +1,5 @@
 import { z } from "../zod";
-import { isoDate, requiredText, text } from "./common";
-
-const gender = z.enum(["FEMALE", "MALE"]);
+import { gender, isoDate, requiredText, text } from "./common";
 
 export const leaveRequestInputSchema = z.object({
   userId: z.uuid(),
@@ -52,7 +50,7 @@ export const leaveTypeInputSchema = z
 
 export const leaveProfileInputSchema = z.object({
   userId: z.uuid(),
-  gender: gender.nullable(),
+  gender,
   department: text(60),
 });
 

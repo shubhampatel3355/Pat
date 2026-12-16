@@ -88,12 +88,15 @@ describe("a new request", () => {
     expect(requestProblem({ ...mens, employee: karthik }, book())).toBe("Menstrual Leave is available to female employees only");
     expect(requestProblem({ ...mens, employee: { ...neha, gender: null } }, book())).toMatch(/Set Neha Sharma's gender first/);
   });
-  it("allows one Menstrual Leave day a calendar month, in one month", () => {
+  it("allows one Menstrual Leave day, in the current month only", () => {
     const mens = { employee: neha, type: menstrual, reason: "" };
-    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-15" }, book())).toMatch(/^Menstrual Leave is 1 paid day per month/);
-    expect(requestProblem({ ...mens, from: "2026-11-30", to: "2026-12-01" }, book())).toMatch(/cannot span two months/);
-    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-12-03", "2026-12-03", "PENDING")]))).toMatch(/^Menstrual Leave is 1 paid day per month/);
     expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-11-03", "2026-11-03")]))).toBeNull();
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-15" }, book())).toBe("Menstrual Leave is taken one day at a time");
+    // A month that has ended has lapsed, and next month's day isn't credited yet.
+    expect(requestProblem({ ...mens, from: "2026-03-10", to: "2026-03-10" }, book())).toBe("Menstrual Leave lapses at month end. Pick a date in December 2026");
+    expect(requestProblem({ ...mens, from: "2026-11-30", to: "2026-11-30" }, book())).toBe("Menstrual Leave lapses at month end. Pick a date in December 2026");
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-12-03", "2026-12-03", "PENDING")]))).toBe("Neha Sharma's Menstrual Leave for December is already requested");
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-12-03", "2026-12-03")]))).toBe("Neha Sharma's Menstrual Leave for December is already taken");
   });
 });
 

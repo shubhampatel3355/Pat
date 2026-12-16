@@ -1,5 +1,5 @@
 import "server-only";
-import type { Role } from "@/generated/prisma/enums";
+import type { Gender, Role } from "@/generated/prisma/enums";
 import { dateToIso, fyQuarterOfIso, isoDateIST } from "@/lib/dates";
 import { toPaise } from "@/lib/money";
 import { initialsOf } from "../auth/session";
@@ -14,6 +14,8 @@ export interface MemberDto {
   id: string;
   name: string;
   initials: string;
+  /** Required when the member is saved; older accounts may not have it yet. */
+  gender: Gender | null;
   title: string;
   role: Role;
   email: string;
@@ -52,6 +54,7 @@ export async function teamSummary(user: SessionUser, today = isoDateIST()): Prom
     id: u.id,
     name: u.name,
     initials: initialsOf(u.name),
+    gender: u.gender,
     title: u.title ?? (u.role === "ADMIN" ? "Admin" : "Team member"),
     role: u.role,
     email: u.email,
