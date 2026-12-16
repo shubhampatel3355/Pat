@@ -247,7 +247,7 @@ export function HistoryDrawer({ m, userId, onClose }: { m: LeaveModel; userId: s
                   <span className="text-xs text-muted">
                     {r.status === "PENDING"
                       ? `Applied ${formatDate(r.appliedOn)} · awaiting a decision`
-                      : `${st.label} by ${r.decidedBy ?? "—"}${r.decidedAt ? ` · ${r.decidedAt}` : ""}${r.status === "REJECTED" && r.rejectionReason ? ` · ${r.rejectionReason}` : ""}`}
+                      : `${r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}${r.decidedAt ? ` · ${r.decidedAt}` : ""}${r.status === "REJECTED" && r.rejectionReason ? ` · ${r.rejectionReason}` : ""}`}
                   </span>
                 </div>
               );

@@ -33,6 +33,8 @@ export function navFor(user: SessionUser): NavGroup[] {
         { href: "/payroll", label: "Payroll", icon: "payroll", allowed: has(user, "payroll.view_all") || has(user, "payroll.run") },
         // Employee View: own payslips and incentive (and anyone else on payroll who can't see everyone's).
         { href: "/payslips", label: "Payslips & Incentive", icon: "mypay", allowed: user.role === "EMPLOYEE" || (user.role === "ADMIN" && !has(user, "payroll.view_all")) },
+        // Employee View: own leave balances, applying for leave and its history (approvers use Leave Management).
+        { href: "/leaves", label: "Leaves", icon: "leave", allowed: user.role !== "OWNER" && !has(user, "leave.manage") },
       ],
     },
     {

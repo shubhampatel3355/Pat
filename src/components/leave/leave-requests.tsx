@@ -162,7 +162,7 @@ export function LeaveRequests({
               {r.status === "PENDING" && own && <span className="text-xs text-muted">This is your own request, so another approver has to decide it.</span>}
               {r.status !== "PENDING" && (
                 <span className="text-xs text-muted">
-                  {st.label} by {r.decidedBy ?? "—"}
+                  {r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}
                   {r.decidedAt ? ` · ${r.decidedAt}` : ""}
                   {r.status === "REJECTED" ? (r.rejectionReason ? ` · ${r.rejectionReason}` : " · No reason given") : ""}
                 </span>

@@ -97,6 +97,25 @@ describe("a new request", () => {
   });
 });
 
+describe("an employee applying for their own leave", () => {
+  const draft = { employee: karthik, type: casual, from: "2026-12-14", to: "2026-12-15", reason: "" };
+  it("may leave the reason out", () => {
+    expect(requestProblem(draft, book(), "self")).toBeNull();
+  });
+  it("is told about their own clashes and gender-only types in the first person", () => {
+    expect(requestProblem(draft, book([span("karthik", "casual", "2026-12-15", "2026-12-15", "PENDING")]), "self")).toBe("You already have leave on those dates");
+    expect(requestProblem({ ...draft, employee: { ...neha, gender: null }, type: menstrual, to: "2026-12-14" }, book(), "self")).toBe("Menstrual Leave is available to female employees only");
+    expect(requestProblem({ ...draft, type: null }, book(), "self")).toBe("No leave types are set up yet");
+  });
+  it("takes Menstrual Leave one day at a time, in the current month, once", () => {
+    const mens = { employee: neha, type: menstrual, reason: "" };
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book(), "self")).toBeNull();
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-15" }, book(), "self")).toBe("Menstrual Leave is taken one day at a time");
+    expect(requestProblem({ ...mens, from: "2026-11-30", to: "2026-11-30" }, book(), "self")).toBe("Menstrual Leave lapses at month end. Pick a date in December 2026");
+    expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-12-03", "2026-12-03")]), "self")).toBe("Menstrual Leave for December is already taken");
+  });
+});
+
 describe("Outlook calendar import", () => {
   const ics = [
     "BEGIN:VCALENDAR",

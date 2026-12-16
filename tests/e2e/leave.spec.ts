@@ -4,6 +4,8 @@ import { E2E } from "./accounts";
 import { mailTo, signIn, skipIntro } from "./helpers";
 
 test.beforeEach(async ({ page, baseURL }) => skipIntro(page, baseURL!));
+// The employee's test picks up the leave types, holiday and requests the approvers' test leaves behind.
+test.describe.configure({ mode: "serial" });
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -43,6 +45,8 @@ async function newRequest(page: Page, r: { employee: string; type?: string; from
 
 test("approvers run leave: types, holidays, requests, decisions and the report", async ({ page, browser, baseURL }) => {
   await signIn(page, E2E.admin.email, E2E.admin.password);
+  // Leaves is the Employee View; approvers have Leave Management instead.
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Leaves", exact: true })).toHaveCount(0);
   await openLeave(page);
 
   // Menstrual Leave is built in and locked; other types are added here.
@@ -148,4 +152,75 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await mens.getByRole("button", { name: "Submit request" }).click();
   await expect(mens).toBeHidden();
   await expect(page.getByRole("article", { name: "Neha Sharma, Menstrual Leave, Pending" })).toContainText("No reason needed");
+});
+
+test("employees apply for their own leave and see their balances and history", async ({ page, browser, baseURL }) => {
+  await signIn(page, E2E.employee.email, E2E.employee.password);
+  const menu = page.getByRole("navigation", { name: "Main" });
+  await expect(menu.getByRole("link", { name: "Leaves", exact: true })).toHaveAttribute("href", "/leaves");
+  await expect(menu.getByRole("link", { name: "Leave Management", exact: true })).toHaveCount(0);
+  await page.goto("/leaves");
+  await expect(page.getByRole("heading", { name: "Leaves", exact: true })).toBeVisible();
+
+  // What the approvers recorded: 2 days of Casual Leave taken, Menstrual Leave in January waiting for a decision.
+  const balances = page.getByRole("list", { name: "Leave balances" });
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 available" })).toContainText("of 12 days · 2 taken");
+  const history = page.getByRole("list", { name: "Your leave requests" });
+  await expect(history.getByRole("listitem").filter({ hasText: fmt(monday) })).toContainText("Casual Leave · 2 days");
+  await expect(history.getByRole("listitem").filter({ hasText: fmt(friday) })).toContainText("Pending");
+
+  // Casual Leave needs no reason from the employee, and waits for an approver.
+  const from = addDays(monday, 14);
+  const to = addDays(monday, 15);
+  await page.getByLabel("Leave type").selectOption({ label: "Casual Leave" });
+  await page.getByLabel("From").fill(from);
+  await page.getByLabel("To", { exact: true }).fill(to);
+  await expect(page.getByText("2 days, Sundays and holidays excluded.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText(/^Casual Leave requested · \d+ approvers? emailed \+ in-app$/)).toBeVisible();
+  const casual = history.getByRole("listitem").filter({ hasText: fmt(from) });
+  await expect(casual).toContainText("Casual Leave · 2 days");
+  await expect(casual).toContainText("Pending");
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 available" })).toContainText("2 pending");
+  await expect.poll(() => mailTo(E2E.admin.email, "Leave request: Neha Sharma · Casual Leave"), { timeout: 30_000 }).not.toBeNull();
+
+  // The same dates can't be booked twice.
+  await page.getByLabel("From").fill(to);
+  await page.getByLabel("To", { exact: true }).fill(to);
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText("You already have leave on those dates")).toBeVisible();
+
+  // Menstrual Leave is one paid day in the current month, approved at once.
+  await page.getByLabel("Leave type").selectOption({ label: "Menstrual Leave" });
+  await expect(page.getByLabel("Reason (optional)")).toHaveCount(0);
+  const month = today().slice(0, 7);
+  if (month === `${year}-01`) {
+    // January already has the day the approvers recorded.
+    await page.getByLabel("From").fill(today());
+    await page.getByRole("button", { name: "Submit leave request" }).click();
+    await expect(page.getByText("Menstrual Leave for January is already taken")).toBeVisible();
+    return;
+  }
+  let day = `${month}-01`;
+  while (new Date(`${day}T00:00:00Z`).getUTCDay() === 0) day = addDays(day, 1);
+  await page.getByLabel("From").fill(day);
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(day);
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText(/^Menstrual Leave applied · .* · Paid · \d+ approvers? emailed \+ in-app$/)).toBeVisible();
+  const mens = history.getByRole("listitem").filter({ hasText: fmt(day) });
+  await expect(mens).toContainText("Menstrual Leave · 1 day");
+  await expect(mens).toContainText("Approved");
+  await expect(balances.getByRole("listitem", { name: "Menstrual Leave: 0 available" })).toBeVisible();
+  await expect.poll(() => mailTo(E2E.admin.email, "Leave taken: Neha Sharma · Menstrual Leave"), { timeout: 30_000 }).not.toBeNull();
+
+  // Approvers see it as approved automatically, with nothing to decide.
+  const adminContext = await browser.newContext();
+  const admin = await adminContext.newPage();
+  await skipIntro(admin, baseURL!);
+  await signIn(admin, E2E.admin.email, E2E.admin.password);
+  await openLeave(admin);
+  await expect(admin.getByRole("article", { name: "Neha Sharma, Casual Leave, Pending" })).toContainText(fmt(from));
+  await admin.getByRole("radio", { name: /^Approved · \d+$/ }).click();
+  await expect(admin.getByRole("article", { name: "Neha Sharma, Menstrual Leave, Approved" })).toContainText("Approved automatically");
+  await adminContext.close();
 });

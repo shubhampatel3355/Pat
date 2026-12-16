@@ -1,5 +1,5 @@
 import "server-only";
-import type { LeaveType as LeaveTypeRow, Role } from "@/generated/prisma/client";
+import type { LeaveRequest as LeaveRequestRow, LeaveType as LeaveTypeRow, Role } from "@/generated/prisma/client";
 import { dateToIso, formatDateTime, isoDateIST } from "@/lib/dates";
 import type { Gender, LeaveStatus, LeaveTypeRule } from "@/lib/leave";
 import { initialsOf } from "../auth/session";
@@ -41,6 +41,7 @@ export interface LeaveRequestDto {
   appliedOn: string;
   createdAt: string;
   addedBy: string;
+  /** Null when nobody had to decide: an employee's own Menstrual Leave is approved at once. */
   decidedBy: string | null;
   decidedAt: string | null;
   rejectionReason: string | null;
@@ -95,27 +96,61 @@ export async function leaveData(today = isoDateIST()): Promise<LeaveData> {
     employees: people.map((u) => ({ id: u.id, name: u.name, initials: initialsOf(u.name), title: roleLabel(u), email: u.email, gender: u.gender, department: u.department })),
     types: types.map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: t._count.requests > 0 })),
     holidays: holidays.map((h) => ({ id: h.id, date: dateToIso(h.date), name: h.name, source: h.source })),
-    requests: requests.map((r) => ({
-      id: r.id,
-      userId: r.userId,
-      typeId: r.typeId,
-      from: dateToIso(r.fromDate),
-      to: dateToIso(r.toDate),
-      reason: r.reason,
-      status: r.status,
-      appliedOn: isoDateIST(r.createdAt),
-      createdAt: r.createdAt.toISOString(),
-      addedBy: r.createdBy.name,
-      decidedBy: r.decidedBy?.name ?? null,
-      decidedAt: r.decidedAt ? formatDateTime(r.decidedAt) : null,
-      rejectionReason: r.rejectionReason,
-    })),
+    requests: requests.map(requestDto),
   };
 }
+
+type RequestRow = LeaveRequestRow & { createdBy: { name: string }; decidedBy: { name: string } | null };
+
+const requestDto = (r: RequestRow): LeaveRequestDto => ({
+  id: r.id,
+  userId: r.userId,
+  typeId: r.typeId,
+  from: dateToIso(r.fromDate),
+  to: dateToIso(r.toDate),
+  reason: r.reason,
+  status: r.status,
+  appliedOn: isoDateIST(r.createdAt),
+  createdAt: r.createdAt.toISOString(),
+  addedBy: r.createdBy.name,
+  decidedBy: r.decidedBy?.name ?? null,
+  decidedAt: r.decidedAt ? formatDateTime(r.decidedAt) : null,
+  rejectionReason: r.rejectionReason,
+});
 
 /** Everyone who may decide leave: the owners, and anyone whose role has "Manage leave". */
 export async function leaveApprovers(tx: Tx | typeof db): Promise<{ id: string; name: string; email: string }[]> {
   const roles: Role[] = ["OWNER"];
   for (const role of ["ADMIN", "EMPLOYEE"] as const) if ((await permissionsForRole(role)).has("leave.manage")) roles.push(role);
   return tx.user.findMany({ where: { role: { in: roles }, active: true, deletedAt: null }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } });
+}
+
+export interface MyLeaveData {
+  today: string;
+  me: { id: string; name: string; gender: Gender | null };
+  /** Leave types this person can take (`open`; some are for one gender only), plus any their past requests use. */
+  types: (LeaveTypeDto & { open: boolean })[];
+  holidays: HolidayDto[];
+  /** Their own requests, newest first. */
+  requests: LeaveRequestDto[];
+}
+
+/** One person's own leave (Leaves, the Employee View): their balances, the types open to them and their history. */
+export async function myLeaveData(userId: string, today = isoDateIST()): Promise<MyLeaveData | null> {
+  const me = await db.user.findFirst({ where: { id: userId, ...LEAVE_PEOPLE }, select: { id: true, name: true, gender: true } });
+  if (!me) return null;
+  const [types, holidays, requests] = await Promise.all([
+    db.leaveType.findMany({ orderBy: LEAVE_TYPE_ORDER }),
+    db.holiday.findMany({ orderBy: { date: "asc" } }),
+    db.leaveRequest.findMany({ where: { userId: me.id }, orderBy: { createdAt: "desc" }, include: { createdBy: { select: { name: true } }, decidedBy: { select: { name: true } } } }),
+  ]);
+  return {
+    today,
+    me,
+    types: types
+      .map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: false, open: !t.gender || t.gender === me.gender }))
+      .filter((t) => t.open || requests.some((r) => r.typeId === t.id)),
+    holidays: holidays.map((h) => ({ id: h.id, date: dateToIso(h.date), name: h.name, source: h.source })),
+    requests: requests.map(requestDto),
+  };
 }

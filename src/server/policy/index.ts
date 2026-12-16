@@ -53,7 +53,7 @@ type Resource =
   | { type: "payroll"; userId?: string }
   | { type: "team"; targetRole?: Role; targetId?: string }
   | { type: "targets" }
-  | { type: "leave" }
+  | { type: "leave"; userId?: string }
   | { type: "vault"; folder: FolderKey; ownerUserId?: string | null; uploadedById?: string }
   | { type: "settings" }
   | { type: "roles" }
@@ -161,7 +161,9 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
       return has(u, "targets.manage");
 
     case "leave":
-      // Leave Management is for approvers only: they see everyone's leave and decide requests.
+      // Everyone sees and applies for their own leave (Leaves). Leave Management is for approvers only: they see
+      // everyone's leave and decide requests.
+      if (r.userId !== undefined && r.userId === u.id && (action === "view" || action === "create")) return true;
       return has(u, "leave.manage");
 
     case "vault": {

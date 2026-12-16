@@ -166,14 +166,22 @@ export interface RequestDraft {
 }
 
 /**
+ * Who is filing: an approver adding leave for someone ("approver"), or an employee applying for their own ("self").
+ * Employees may leave the reason out, and take Menstrual Leave one day at a time in the current month, where it is
+ * approved at once. Approvers add a reason, and may record Menstrual Leave for any month of the year.
+ */
+export type FiledBy = "approver" | "self";
+
+/**
  * Why a request can't go in, or null when it can. The same checks run on the page and on the server (with the
  * employee's row locked, so two requests can't both take the last day).
  */
-export function requestProblem(d: RequestDraft, book: LeaveBook): string | null {
+export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "approver"): string | null {
   const t = d.type;
-  if (!t) return "Add a leave type first (Leave types tab)";
+  const self = by === "self";
+  if (!t) return self ? "No leave types are set up yet" : "Add a leave type first (Leave types tab)";
   if (t.gender && d.employee.gender !== t.gender) {
-    if (!d.employee.gender) return `${t.name} is for ${GENDER_LABEL[t.gender].toLowerCase()} employees only. Set ${d.employee.name}'s gender first (open their leave history)`;
+    if (!d.employee.gender && !self) return `${t.name} is for ${GENDER_LABEL[t.gender].toLowerCase()} employees only. Set ${d.employee.name}'s gender first (open their leave history)`;
     return `${t.name} is available to ${GENDER_LABEL[t.gender].toLowerCase()} employees only`;
   }
   if (!d.from || !d.to) return "Choose the from and to dates";
@@ -182,16 +190,25 @@ export function requestProblem(d: RequestDraft, book: LeaveBook): string | null 
   if (d.from.slice(0, 4) !== year || d.to.slice(0, 4) !== year) return `Choose dates within ${year}`;
   const days = leaveDays(d.from, d.to, book.holidays).length;
   if (!days) return "The selected dates fall only on Sundays or holidays";
-  if (book.spans.some((s) => s.userId === d.employee.id && s.status !== "REJECTED" && s.from <= d.to && s.to >= d.from)) return `${d.employee.name} already has leave on those dates`;
+  if (book.spans.some((s) => s.userId === d.employee.id && s.status !== "REJECTED" && s.from <= d.to && s.to >= d.from)) {
+    return self ? "You already have leave on those dates" : `${d.employee.name} already has leave on those dates`;
+  }
   if (isMenstrual(t)) {
     const ym = d.from.slice(0, 7);
+    if (self) {
+      const month = `${MONTH_NAMES[Number(book.month.slice(5)) - 1]} ${book.year}`;
+      if (d.from !== d.to) return "Menstrual Leave is taken one day at a time";
+      if (ym !== book.month) return `Menstrual Leave lapses at month end. Pick a date in ${month}`;
+      if (book.available(t, d.employee.id, ym).left < 1) return `Menstrual Leave for ${MONTH_NAMES[Number(ym.slice(5)) - 1]} is already taken`;
+      return null;
+    }
     if (ym !== d.to.slice(0, 7)) return "Menstrual Leave cannot span two months, because unused days lapse at month end";
     if (days > book.available(t, d.employee.id, ym).left) return "Menstrual Leave is 1 paid day per month. Unused days lapse at month end.";
     return null;
   }
   const left = book.available(t, d.employee.id).left;
   if (days > left) return `Only ${dayWord(left)} of ${t.name} left`;
-  if (!d.reason.trim()) return "Add a short reason";
+  if (!self && !d.reason.trim()) return "Add a short reason";
   return null;
 }
 

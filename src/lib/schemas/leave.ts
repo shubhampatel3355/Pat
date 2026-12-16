@@ -13,6 +13,9 @@ export const leaveRequestInputSchema = z.object({
   notifyWhatsapp: z.boolean(),
 });
 
+/** An employee applying for their own leave: the same, without choosing who it's for. */
+export const myLeaveRequestInputSchema = leaveRequestInputSchema.omit({ userId: true });
+
 export const leaveDecisionInputSchema = z.object({
   id: z.uuid(),
   decision: z.enum(["APPROVED", "REJECTED"]),
