@@ -12,12 +12,6 @@ export interface ShellUser {
   role: "OWNER" | "ADMIN" | "EMPLOYEE";
 }
 
-export interface ShellView {
-  value: string;
-  canSwitch: boolean;
-  partners: { id: string; name: string; initials: string }[];
-}
-
 export interface ShellQuickItem {
   label: string;
   icon: IconName;

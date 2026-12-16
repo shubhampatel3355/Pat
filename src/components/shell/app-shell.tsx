@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useOptimistic, useState, useSyncExternalStore, useTransition } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { formatDayMonth, formatTime12, isoDateIST, addDaysIso, timeIST } from "@/lib/dates";
 import { BRAND_MARK } from "@/lib/icons";
-import { markNotificationsReadAction, setViewAction, signOutAction } from "@/server/actions/shell";
+import { markNotificationsReadAction, signOutAction } from "@/server/actions/shell";
 import { cn } from "../ui/cn";
 import { Icon } from "../ui/icon";
 import { SvgDefs } from "../ui/ring";
@@ -15,7 +15,7 @@ import { ThemeSwitch } from "../theme/theme-switch";
 import { CelebrationWatcher } from "./celebration-watcher";
 import { CommandPalette } from "./command-palette";
 import { LiveProvider, useLive, type LiveSnapshot } from "./live";
-import type { ShellNavGroup, ShellQuickItem, ShellUser, ShellView } from "./types";
+import type { ShellNavGroup, ShellQuickItem, ShellUser } from "./types";
 
 const RAISED = "bg-surface shadow-raised";
 /** Top-bar buttons: colour eases on hover, a small press on click. */
@@ -25,12 +25,11 @@ interface AppShellProps {
   user: ShellUser;
   nav: ShellNavGroup[];
   quickCreate: ShellQuickItem[];
-  view: ShellView;
   live: LiveSnapshot;
   children: React.ReactNode;
 }
 
-export function AppShell({ user, nav, quickCreate, view, live, children }: AppShellProps) {
+export function AppShell({ user, nav, quickCreate, live, children }: AppShellProps) {
   const [cmdOpen, setCmdOpen] = useState(false);
 
   useEffect(() => {
@@ -54,7 +53,7 @@ export function AppShell({ user, nav, quickCreate, view, live, children }: AppSh
             Skip to content
           </a>
           <ToastProvider>
-            <TopBar user={user} quickCreate={quickCreate} view={view} onOpenSearch={() => setCmdOpen(true)} />
+            <TopBar user={user} quickCreate={quickCreate} onOpenSearch={() => setCmdOpen(true)} />
             <Rail nav={nav} />
             <main id="pm-content" tabIndex={-1} className="pm-scroll absolute bottom-0 left-[76px] right-0 top-[68px] overflow-y-auto pb-8 pr-6 outline-none max-md:left-3 max-md:pb-24 max-md:pr-3">
               {children}
@@ -73,7 +72,7 @@ export function AppShell({ user, nav, quickCreate, view, live, children }: AppSh
 
 const noSubscribe = () => () => {};
 
-function TopBar({ user, quickCreate, view, onOpenSearch }: { user: ShellUser; quickCreate: ShellQuickItem[]; view: ShellView; onOpenSearch: () => void }) {
+function TopBar({ user, quickCreate, onOpenSearch }: { user: ShellUser; quickCreate: ShellQuickItem[]; onOpenSearch: () => void }) {
   const router = useRouter();
   const isMac = useSyncExternalStore(
     noSubscribe,
@@ -105,62 +104,11 @@ function TopBar({ user, quickCreate, view, onOpenSearch }: { user: ShellUser; qu
         </button>
       </div>
       <div className="flex items-center gap-2">
-        {view.canSwitch && view.partners.length > 0 && <ViewSwitch view={view} />}
         {quickCreate.length > 0 && <QuickCreate items={quickCreate} />}
         <ProfileMenu user={user} />
         <Notifications />
       </div>
     </header>
-  );
-}
-
-function ViewSwitch({ view }: { view: ShellView }) {
-  const [pending, start] = useTransition();
-  const [current, setOptimistic] = useOptimistic(view.value);
-  const index = current === "company" ? -1 : view.partners.findIndex((p) => p.id === current);
-  const choose = (value: string) => {
-    if (value === current) return;
-    start(async () => {
-      setOptimistic(value);
-      await setViewAction({ view: value });
-    });
-  };
-  return (
-    <div className="relative flex h-10 gap-0.5 rounded-pill bg-card p-1 max-md:hidden" role="radiogroup" aria-label="Company or partner view" aria-busy={pending || undefined}>
-      <span
-        aria-hidden="true"
-        className="absolute left-1 top-1 h-8 rounded-pill bg-surface shadow-seg transition-[transform,width] duration-300 ease-spring"
-        style={{ width: index < 0 ? 92 : 40, transform: `translateX(${index < 0 ? 0 : 94 + 42 * index}px)` }}
-      />
-      <button
-        type="button"
-        role="radio"
-        aria-checked={index < 0}
-        onClick={() => choose("company")}
-        className={cn("relative h-8 w-[92px] rounded-pill border-0 bg-transparent text-[13px] font-medium", index < 0 ? "text-ink" : "text-muted")}
-      >
-        Company
-      </button>
-      {view.partners.map((p, i) => (
-        <button
-          key={p.id}
-          type="button"
-          role="radio"
-          aria-checked={index === i}
-          aria-label={`${p.name} · Partner View`}
-          title={`${p.name} · Partner View`}
-          onClick={() => choose(p.id)}
-          className="relative flex h-8 w-10 items-center justify-center rounded-pill border-0 bg-transparent"
-        >
-          <span
-            className="flex h-[26px] w-[26px] items-center justify-center rounded-pill text-[11px] font-medium shadow-avatar"
-            style={{ background: index === i ? "var(--color-primary)" : "var(--color-chip)", color: index === i ? "#fff" : "var(--color-muted-strong)" }}
-          >
-            {p.initials}
-          </span>
-        </button>
-      ))}
-    </div>
   );
 }
 

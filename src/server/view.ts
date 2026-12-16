@@ -1,9 +1,6 @@
 import "server-only";
-import { cookies } from "next/headers";
 import { db } from "./db";
 import { isAdminOrOwner, type SessionUser } from "./policy";
-
-export const VIEW_COOKIE = "pm_view";
 
 export interface PartnerOption {
   id: string;
@@ -28,9 +25,9 @@ export async function listPartners(): Promise<PartnerOption[]> {
   return owners.map((o) => ({ id: o.id, name: o.name, initials: o.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() }));
 }
 
-/** Company / Partner view chosen in the top bar (owners and admins only). */
+/** The web app always shows the company view: its Company / partner switch is hidden. The mobile app can still ask for a partner's. */
 export async function currentView(user: SessionUser): Promise<ViewState> {
-  return viewFor(user, (await cookies()).get(VIEW_COOKIE)?.value ?? "company");
+  return viewFor(user, "company");
 }
 
 /** The view for a requested value: "company" or a partner id (the cookie on the web, a parameter in the mobile app). */
