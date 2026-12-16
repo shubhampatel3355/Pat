@@ -94,7 +94,7 @@ export function LeaveScreen({ data, me }: { data: LeaveData; me: string }) {
         ))}
       </section>
 
-      <Segmented label="Leave sections" options={tabs} value={tab} onChange={setTab} className="pm-scroll-x max-w-full overflow-x-auto" />
+      <Segmented label="Leave sections" options={tabs} value={tab} onChange={setTab} className="pm-scroll max-w-full overflow-x-auto overflow-y-hidden" />
 
       {tab === "req" && <LeaveRequests m={m} fresh={fresh} filter={filter} onFilter={setFilter} onOpenHistory={setHistoryOf} />}
       {tab === "who" && <LeaveReport m={m} onOpenHistory={setHistoryOf} />}
