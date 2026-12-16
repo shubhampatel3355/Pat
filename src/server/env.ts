@@ -96,6 +96,16 @@ const schema = z
       .default("+91 96204 57017")
       .refine((v) => !v.trim() || whatsappNumber(v) !== null, "CAB_WHATSAPP_NUMBER must be a phone number, e.g. +91 96204 57017 (or empty to turn it off)"),
 
+    /**
+     * TallyPrime payroll: the sync program on the Tally PC (scripts/tally-sync.ps1) signs in with this token. Setting it
+     * makes TallyPrime the source of payslips (the app stops calculating them from CTCs); docs/DEPLOY.md.
+     */
+    TALLY_SYNC_TOKEN: optionalString.pipe(z.string().min(32, "TALLY_SYNC_TOKEN must be at least 32 characters (openssl rand -hex 32)").optional()),
+    /** The company to read when several are open in TallyPrime (its name exactly as Tally shows it). Empty = the active one. */
+    TALLY_COMPANY: optionalString,
+    /** Comma-separated voucher types holding salaries in Tally. */
+    TALLY_PAYROLL_VOUCHER_TYPES: z.string().default("Payroll"),
+
     CHROMIUM_PATH: optionalString,
     CLAMAV_HOST: optionalString,
     CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
@@ -169,6 +179,11 @@ export function internalAppUrl(): string {
 
 export function companyStateCode(): string {
   return env().COMPANY_GSTIN.slice(0, 2);
+}
+
+/** Payslips come from TallyPrime's payroll (TALLY_SYNC_TOKEN set) rather than being calculated from CTCs. */
+export function payrollFromTally(): boolean {
+  return Boolean(env().TALLY_SYNC_TOKEN);
 }
 
 export function googleAuthEnabled(): boolean {

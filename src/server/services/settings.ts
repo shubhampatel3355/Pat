@@ -152,12 +152,20 @@ export function integrationCards(): IntegrationCard[] {
     { mono: "AV", name: "Virus scanning", kind: "ClamAV", description: "Every upload is scanned before it is stored.", status: e.CLAMAV_HOST ? "Connected" : "Off", detail: e.CLAMAV_HOST ? `${e.CLAMAV_HOST}:${e.CLAMAV_PORT}` : "Set CLAMAV_HOST to scan uploads" },
     { mono: "G", name: "Google sign-in", kind: "Single sign-on", description: "People sign in with their Google Workspace account.", status: e.AUTH_GOOGLE_ID ? "Connected" : "Not configured", detail: e.AUTH_GOOGLE_ID ? "Enabled on the sign-in page" : "Set AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET" },
     { mono: "SE", name: "Error tracking", kind: "Sentry", description: "Server errors are reported with the request that caused them.", status: e.SENTRY_DSN ? "Connected" : "Off", detail: e.SENTRY_DSN ? "Reporting server errors" : "Set SENTRY_DSN to report errors" },
+    {
+      mono: "TA",
+      name: "Tally Prime",
+      kind: "Payroll",
+      description: "Payslips copied from TallyPrime's payroll by a sync program on the Tally PC.",
+      status: e.TALLY_SYNC_TOKEN ? "Connected" : "Off",
+      detail: e.TALLY_SYNC_TOKEN ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status on the Payroll page` : "Set TALLY_SYNC_TOKEN to take payslips from TallyPrime",
+    },
   ];
   if (e.FEATURES.has("integrations-preview")) {
     cards.push(
       { mono: "WA", name: "WhatsApp Business API", kind: "Messaging", description: "Follow-up messages and task reminders on WhatsApp.", status: "Coming soon", detail: "Planned" },
       { mono: "GC", name: "Google Calendar", kind: "Calendar", description: "Follow-ups and BD meetings on each person's calendar.", status: "Coming soon", detail: "Planned" },
-      { mono: "TA", name: "Tally Prime", kind: "Accounting", description: "Nightly ledger sync with GST categories.", status: "Coming soon", detail: "Planned" },
+      { mono: "TL", name: "Tally Prime ledgers", kind: "Accounting", description: "Nightly ledger sync with GST categories.", status: "Coming soon", detail: "Planned" },
       { mono: "RZ", name: "Razorpay", kind: "Payments", description: "Payment links on invoices, reconciled automatically.", status: "Coming soon", detail: "Planned" },
     );
   }

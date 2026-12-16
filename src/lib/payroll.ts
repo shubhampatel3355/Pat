@@ -28,6 +28,16 @@ export interface PayslipComponents {
   /** Set when a reviewer typed the TDS instead of using the estimate. */
   tdsOverridden?: boolean;
   note?: string;
+  /** "tally": copied from TallyPrime's payroll; `lines` then holds its pay heads as named there. */
+  source?: "tally";
+  lines?: PayslipLine[];
+}
+
+/** One pay head on a payslip, e.g. { name: "Conveyance", kind: "earning", amount: 160000 }. */
+export interface PayslipLine {
+  name: string;
+  kind: "earning" | "deduction";
+  amount: number;
 }
 
 export interface PayslipTotals {
@@ -110,6 +120,60 @@ export function computePayslip(input: {
 export function sumComponents(list: PayslipComponents[]): PayslipComponents & PayslipTotals {
   const keys = ["basic", "hra", "special", "commission", "incentive", "pf", "pt", "tds", "other", "daysInMonth", "daysPaid"] as const;
   const c = Object.fromEntries(keys.map((k) => [k, list.reduce((a, x) => a + (x[k] ?? 0), 0)])) as unknown as PayslipComponents;
+  if (list.some((x) => x.lines)) {
+    // Months from TallyPrime keep its pay head names; add them up by name (calculated months by their usual labels).
+    const merged = new Map<string, PayslipLine>();
+    for (const line of list.flatMap(payslipLines)) {
+      const key = `${line.kind}:${line.name}`;
+      const prev = merged.get(key);
+      merged.set(key, prev ? { ...prev, amount: prev.amount + line.amount } : { ...line });
+    }
+    c.lines = [...merged.values()];
+    c.source = "tally";
+  }
+  return { ...c, ...totalsOf(c) };
+}
+
+/** A payslip's earnings and deductions as printed: TallyPrime's pay heads, or the app's own components. */
+export function payslipLines(c: PayslipComponents): PayslipLine[] {
+  if (c.lines) return c.lines;
+  const line = (name: string, kind: PayslipLine["kind"], amount: number): PayslipLine => ({ name, kind, amount });
+  return [
+    line("Basic", "earning", c.basic),
+    line("House rent allowance", "earning", c.hra),
+    line("Special allowance", "earning", c.special),
+    ...(c.commission ? [line("Commission", "earning", c.commission)] : []),
+    ...(c.incentive ? [line("Incentive", "earning", c.incentive)] : []),
+    line("Provident fund (12% of basic)", "deduction", c.pf),
+    line("Professional tax", "deduction", c.pt),
+    line("Income tax (TDS)", "deduction", c.tds),
+    ...(c.other ? [line("Other deductions", "deduction", c.other)] : []),
+  ];
+}
+
+type Bucket = "basic" | "hra" | "special" | "commission" | "incentive" | "pf" | "pt" | "tds" | "other";
+
+/** Which of the app's columns a TallyPrime pay head counts towards (by its name), for run totals and the dashboard. */
+export function bucketOf(line: Pick<PayslipLine, "name" | "kind">): Bucket {
+  const n = line.name.toLowerCase();
+  if (line.kind === "earning") {
+    if (/\bbasic\b/.test(n)) return "basic";
+    if (/\bhra\b|house rent/.test(n)) return "hra";
+    if (/commission|brokerage/.test(n)) return "commission";
+    if (/incentive|bonus/.test(n)) return "incentive";
+    return "special";
+  }
+  if (/provident|\bepf\b|\bpf\b/.test(n)) return "pf";
+  if (/professional tax|prof\.? tax|\bpt\b/.test(n)) return "pt";
+  if (/\btds\b|income tax/.test(n)) return "tds";
+  return "other";
+}
+
+/** A payslip from TallyPrime's pay heads for the month: the lines as Tally has them, totals that match Tally. */
+export function payslipFromTally(period: string, lines: PayslipLine[], keep: { note?: string } = {}): PayslipComponents & PayslipTotals {
+  const days = daysInMonth(period);
+  const c: PayslipComponents = { basic: 0, hra: 0, special: 0, commission: 0, incentive: 0, pf: 0, pt: 0, tds: 0, other: 0, daysInMonth: days, daysPaid: days, note: keep.note || undefined, source: "tally", lines };
+  for (const line of lines) c[bucketOf(line)] += line.amount;
   return { ...c, ...totalsOf(c) };
 }
 

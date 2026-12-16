@@ -66,6 +66,7 @@ model User {
   payrollApproved    PayrollRun[]    @relation("PayrollApprovedBy")
   payrollDisbursed   PayrollRun[]    @relation("PayrollDisbursedBy")
   payslips           Payslip[]
+  tallyEmployee      TallyEmployee?
   filesUploaded      File[]          @relation("FileUploadedBy")
   filesOwned         File[]          @relation("FileOwner")
   achievements       Achievement[]
@@ -383,19 +384,19 @@ enum CabStatus {
 }
 
 model CabBooking {
-  id               String    @id @default(uuid(7)) @db.Uuid
-  carType          CarType   @map("car_type")
-  clientName       String    @map("client_name")
-  pickupDate       DateTime  @map("pickup_date") @db.Date
-  pickupTime       String    @map("pickup_time")
-  pickupLocation   String    @map("pickup_location")
-  bookedForId      String    @map("booked_for_id") @db.Uuid
-  createdById      String    @map("created_by_id") @db.Uuid
-  status           CabStatus @default(REQUESTED)
-  statusChangedById String?  @map("status_changed_by_id") @db.Uuid
-  statusChangedAt  DateTime? @map("status_changed_at") @db.Timestamptz(3)
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                String    @id @default(uuid(7)) @db.Uuid
+  carType           CarType   @map("car_type")
+  clientName        String    @map("client_name")
+  pickupDate        DateTime  @map("pickup_date") @db.Date
+  pickupTime        String    @map("pickup_time")
+  pickupLocation    String    @map("pickup_location")
+  bookedForId       String    @map("booked_for_id") @db.Uuid
+  createdById       String    @map("created_by_id") @db.Uuid
+  status            CabStatus @default(REQUESTED)
+  statusChangedById String?   @map("status_changed_by_id") @db.Uuid
+  statusChangedAt   DateTime? @map("status_changed_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   bookedFor       User  @relation("CabBookedFor", fields: [bookedForId], references: [id])
   createdBy       User  @relation("CabCreatedBy", fields: [createdById], references: [id])
@@ -535,10 +536,10 @@ model Payment {
   createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  invoice      Invoice       @relation(fields: [invoiceId], references: [id])
-  recordedBy   User          @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
-  voidedBy     User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
-  ledgerEntry  LedgerEntry?
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id])
+  recordedBy  User         @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
+  voidedBy    User?        @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+  ledgerEntry LedgerEntry?
 
   @@index([invoiceId])
   @@index([receivedOn])
@@ -631,6 +632,42 @@ model Payslip {
   @@unique([userId, period, periodType])
   @@index([runId])
   @@map("payslips")
+}
+
+/// An employee as TallyPrime's payroll names them, and who they are in the app (matched by name, or linked by hand).
+model TallyEmployee {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  /// The employee's name in Tally, as its payroll vouchers refer to them.
+  name           String   @unique
+  userId         String?  @unique @map("user_id") @db.Uuid
+  linkedManually Boolean  @default(false) @map("linked_manually")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  payslips TallyPayslip[]
+
+  @@map("tally_employees")
+}
+
+/// One employee's pay for a month as TallyPrime's payroll vouchers have it; replaced on every sync.
+model TallyPayslip {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  period          String
+  employeeId      String   @map("employee_id") @db.Uuid
+  /// [{ name, kind: "earning" | "deduction", amount }] in paise: Tally's pay heads in Tally's order.
+  lines           Json
+  grossPaise      BigInt   @map("gross_paise")
+  deductionsPaise BigInt   @map("deductions_paise")
+  netPaise        BigInt   @map("net_paise")
+  /// The Tally vouchers these figures come from, e.g. ["Payroll 12"].
+  vouchers        String[]
+  syncedAt        DateTime @map("synced_at") @db.Timestamptz(3)
+
+  employee TallyEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([period, employeeId])
+  @@map("tally_payslips")
 }
 
 // ───────────────────────────── Admin: vault ─────────────────────────────

@@ -48,6 +48,9 @@ export async function attachmentsOfMailTo(to: string): Promise<number | null> {
 /** The finance address e2e servers run with (playwright.config.ts and the CI container). */
 export const E2E_FINANCE_EMAIL = "finance@e2e.test";
 
+/** TALLY_SYNC_TOKEN of e2e servers (playwright.config.ts and the CI container): payslips come from "TallyPrime". */
+export const E2E_TALLY_TOKEN = "e2e-tally-sync-token-0123456789abcdef";
+
 /**
  * The newest email to `to` whose subject contains `subject`, or null while none has arrived: how many attachments it
  * has, and who it was sent for. With the file driver that's the person it would come from; through Mailpit (no

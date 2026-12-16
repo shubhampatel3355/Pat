@@ -33,6 +33,7 @@
     "@prisma/client": "7.10.1",
     "@sentry/node": "11.10.0",
     "exceljs": "4.4.0",
+    "fast-xml-parser": "5.12.1",
     "next": "16.4.5",
     "next-auth": "5.0.0-beta.32",
     "nodemailer": "10.3.1",

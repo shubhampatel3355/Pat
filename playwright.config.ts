@@ -35,7 +35,7 @@ export default defineConfig({
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,
         timeout: 120_000,
-        // FINANCE_EMAIL matches E2E_FINANCE_EMAIL in tests/e2e/helpers.ts.
-        env: { APP_URL: baseURL, PORT: String(port), FINANCE_EMAIL: "finance@e2e.test" },
+        // FINANCE_EMAIL and TALLY_SYNC_TOKEN match E2E_FINANCE_EMAIL and E2E_TALLY_TOKEN in tests/e2e/helpers.ts.
+        env: { APP_URL: baseURL, PORT: String(port), FINANCE_EMAIL: "finance@e2e.test", TALLY_SYNC_TOKEN: "e2e-tally-sync-token-0123456789abcdef" },
       },
 });

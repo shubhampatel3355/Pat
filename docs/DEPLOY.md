@@ -393,6 +393,57 @@ To check it works, raise a test invoice. The email should appear in the raiser's
 With `MAIL_DRIVER=graph`, every other email (invites, resets, invoices to clients) also goes out through Microsoft 365,
 from the `MAIL_FROM` mailbox, and the `SMTP_*` variables aren't needed.
 
+## Payslips from TallyPrime
+
+If payroll is processed in TallyPrime, the app can copy each month's payslips from it instead of calculating them from
+CTCs. The figures match Tally pay head by pay head (Basic, HRA, PF, PT, TDS and so on, named as in Tally).
+Approving and disbursing still happen in the app, which emails the payslip PDFs and shows employees their payslips.
+
+How it works:
+- A small PowerShell program, [scripts/tally-sync.ps1](../scripts/tally-sync.ps1), runs every 30 minutes on the Windows
+  PC where TallyPrime is open.
+- It asks TallyPrime for the last three months of payroll vouchers and the pay head list, and posts Tally's replies to
+  the app over HTTPS.
+- The PC only makes outgoing connections, and the program refuses anything that isn't a read from Tally.
+- Employer contributions (employer PF, admin charges, gratuity) are left out of payslips, as in Tally.
+
+1. **TallyPrime:** go to Help (F1) → Settings → Connectivity → Client/Server configuration and set "TallyPrime acts
+   as" to **Server**, port **9000**. Keep TallyPrime open, with the company loaded, during office hours.
+   - **Never** forward port 9000 on the office router. Tally's server has no password.
+   - If Windows Firewall asks, allow **Private networks** only.
+2. **Coolify → Environment Variables:**
+   - Set `TALLY_SYNC_TOKEN` to a new random value (`openssl rand -hex 32`).
+   - Only if several companies are open in Tally, set `TALLY_COMPANY` to the company's exact name.
+   - Only if salaries use voucher types other than `Payroll`, set `TALLY_PAYROLL_VOUCHER_TYPES` (comma-separated).
+   - Redeploy.
+
+   From then on, payslips come from Tally and the app no longer calculates them from CTCs.
+3. **On the Tally PC:** copy `tally-sync.ps1` into a folder of its own, e.g. `C:\PatMichaelsOS`. Open PowerShell
+   there and run:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\tally-sync.ps1 -Setup
+   ```
+
+   - It asks for the app address and the token. Paste the token from Coolify; nothing shows as you paste.
+   - It checks TallyPrime, syncs once and schedules itself every 30 minutes while that Windows user is signed in.
+   - The token is stored encrypted for that Windows user only.
+   - Activity goes to `tally-sync.log` in the same folder.
+   - To stop syncing: run it with `-Uninstall`.
+4. **In the app, Payroll page:**
+   - The **TallyPrime payroll** panel shows the last sync.
+   - Employees whose name in Tally matches someone on payroll are linked automatically. Link anyone else from the
+     list; until they're linked, their payslip isn't made.
+   - The next month's run can be started once Tally has that month's payroll.
+   - While a run is in review, each sync brings across any change made in Tally. Holds and notes are kept.
+   - **Refresh from TallyPrime** does the same at once.
+
+If something's wrong, the panel says what:
+- "TallyPrime wasn't answering": Tally is closed, the company isn't loaded, or step 1 isn't set.
+- "refused the Payroll vouchers": the voucher type name differs (see `TALLY_PAYROLL_VOUCHER_TYPES`).
+- A layout the app can't read: the server log lists the reply's layout (tag names only, no amounts), so the reader can
+  be adjusted. The requests are sent from the app, so fixing this needs an app deploy, not a reinstall on the Tally PC.
+
 ## 8. Continuous deployment
 
 `.github/workflows/ci.yml` runs typecheck, lint, unit tests and a dependency audit on every push. It then builds the same
