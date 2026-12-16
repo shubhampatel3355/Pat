@@ -40,6 +40,7 @@ export const PERMISSION_DEFS = [
   { key: "teams.view", label: "View team", description: "Member cards and targets", group: "People", defaults: admin },
   { key: "teams.manage", label: "Manage team members", description: "Invite, edit and deactivate employees", group: "People", defaults: admin },
   { key: "targets.manage", label: "Set targets", description: "Company, partner and member targets", group: "People", defaults: admin },
+  { key: "leave.manage", label: "Manage leave", description: "Approve or reject leave, add requests, set holidays and leave types", group: "People", defaults: admin },
   { key: "vault.pm", label: "Pat Michaels Documents", description: "Company documents folder", group: "Admin", defaults: admin },
   { key: "vault.client", label: "Client Documents", description: "Fee letters, LOIs and KYC", group: "Admin", defaults: admin },
   { key: "vault.employee_all", label: "All employee documents", description: "Otherwise only their own files", group: "Admin", defaults: admin },

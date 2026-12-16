@@ -53,6 +53,7 @@ type Resource =
   | { type: "payroll"; userId?: string }
   | { type: "team"; targetRole?: Role; targetId?: string }
   | { type: "targets" }
+  | { type: "leave" }
   | { type: "vault"; folder: FolderKey; ownerUserId?: string | null; uploadedById?: string }
   | { type: "settings" }
   | { type: "roles" }
@@ -158,6 +159,10 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
     case "targets":
       if (action === "view") return true;
       return has(u, "targets.manage");
+
+    case "leave":
+      // Leave Management is for approvers only: they see everyone's leave and decide requests.
+      return has(u, "leave.manage");
 
     case "vault": {
       const folderKey = r.folder === "PM_DOCUMENTS" ? "vault.pm" : r.folder === "CLIENT_DOCUMENTS" ? "vault.client" : null;

@@ -37,6 +37,11 @@ async function main() {
     await prisma.$executeRaw`DELETE FROM tally_vouchers`;
     await prisma.$executeRaw`DELETE FROM tally_ledgers`;
     await prisma.$executeRaw`DELETE FROM settings WHERE key = 'tally.books'`;
+    // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
+    await prisma.$executeRaw`DELETE FROM leave_requests`;
+    await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;
+    await prisma.$executeRaw`DELETE FROM holidays`;
+    await prisma.$executeRaw`UPDATE users SET gender = NULL, department = NULL`;
     console.log(`E2E database ${dbName} ready`);
   } finally {
     await prisma.$disconnect();

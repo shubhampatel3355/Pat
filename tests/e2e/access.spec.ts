@@ -38,8 +38,13 @@ test.describe("employee access", () => {
     }
     // The menu doesn't offer them either, while Invoice is available.
     const menu = page.getByRole("navigation", { name: "Main" });
-    for (const label of ["Finance", "Payroll", "Teams", "Settings"]) await expect(menu.getByRole("link", { name: label, exact: true })).toHaveCount(0);
+    for (const label of ["Finance", "Payroll", "Teams", "Leave Management", "Settings"]) await expect(menu.getByRole("link", { name: label, exact: true })).toHaveCount(0);
     await expect(menu.getByRole("link", { name: "Invoice", exact: true })).toHaveCount(1);
+    // Leave Management says it's for approvers, and shows nobody's leave.
+    await page.goto("/leave");
+    await expect(page.getByText("Leave Management is for approvers only")).toBeVisible();
+    await expect(page.getByRole("button", { name: "New request" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Leave summary" })).toHaveCount(0);
     await page.goto("/invoices");
     await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
     await expect(page.locator('section[aria-label="Raise invoice"]')).toBeVisible();

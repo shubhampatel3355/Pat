@@ -35,7 +35,13 @@ export function navFor(user: SessionUser): NavGroup[] {
         { href: "/payslips", label: "Payslips & Incentive", icon: "mypay", allowed: user.role === "EMPLOYEE" || (user.role === "ADMIN" && !has(user, "payroll.view_all")) },
       ],
     },
-    { label: "People", items: [{ href: "/teams", label: "Teams", icon: "teams", allowed: can(user, "view", { type: "team" }) }] },
+    {
+      label: "People",
+      items: [
+        { href: "/teams", label: "Teams", icon: "teams", allowed: can(user, "view", { type: "team" }) },
+        { href: "/leave", label: "Leave Management", icon: "leave", allowed: can(user, "view", { type: "leave" }) },
+      ],
+    },
     {
       label: "Admin",
       items: [

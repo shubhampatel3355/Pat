@@ -35,6 +35,9 @@ model User {
   sessionVersion     Int       @default(0) @map("session_version")
   lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
   achievementsSeenAt DateTime? @map("achievements_seen_at") @db.Timestamptz(3)
+  /// Leave Management: some leave types are for one gender only (Menstrual Leave), and reports group by department.
+  gender             Gender?
+  department         String?
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(3)
@@ -74,6 +77,9 @@ model User {
   auditLogs          AuditLog[]
   permissionsUpdated Permission[]
   settingsUpdated    Setting[]
+  leaveRequests      LeaveRequest[]  @relation("LeaveRequestFor")
+  leaveCreated       LeaveRequest[]  @relation("LeaveRequestCreatedBy")
+  leaveDecided       LeaveRequest[]  @relation("LeaveRequestDecidedBy")
 
   @@index([role, active])
   @@index([partnerId])
@@ -405,6 +411,83 @@ model CabBooking {
   @@index([pickupDate])
   @@index([bookedForId])
   @@map("cab_bookings")
+}
+
+// ───────────────────────────── People: leave ─────────────────────────────
+
+enum Gender {
+  FEMALE
+  MALE
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A kind of leave and how it accrues: `monthlyCredit` days each month, up to `annualQuota` a year.
+/// `code` marks the built-in Menstrual Leave (code "MENSTRUAL"), whose rules can't be changed.
+model LeaveType {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  code          String?  @unique
+  name          String
+  annualQuota   Decimal  @map("annual_quota") @db.Decimal(5, 1)
+  monthlyCredit Decimal  @map("monthly_credit") @db.Decimal(5, 1)
+  carryForward  Boolean  @default(false) @map("carry_forward")
+  paid          Boolean  @default(true)
+  /// Only for people of this gender; null for everyone.
+  gender        Gender?
+  color         String
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  requests LeaveRequest[]
+
+  @@map("leave_types")
+}
+
+/// A request for leave, added by an approver on someone's behalf. Days exclude Sundays and holidays, and are worked
+/// out from the dates and the holiday list when needed. Any one approver's decision is final.
+model LeaveRequest {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  userId          String      @map("user_id") @db.Uuid
+  typeId          String      @map("type_id") @db.Uuid
+  fromDate        DateTime    @map("from_date") @db.Date
+  toDate          DateTime    @map("to_date") @db.Date
+  reason          String?
+  status          LeaveStatus @default(PENDING)
+  notifyInApp     Boolean     @default(true) @map("notify_in_app")
+  notifyWhatsapp  Boolean     @default(false) @map("notify_whatsapp")
+  createdById     String      @map("created_by_id") @db.Uuid
+  decidedById     String?     @map("decided_by_id") @db.Uuid
+  decidedAt       DateTime?   @map("decided_at") @db.Timestamptz(3)
+  rejectionReason String?     @map("rejection_reason")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user      User      @relation("LeaveRequestFor", fields: [userId], references: [id])
+  type      LeaveType @relation(fields: [typeId], references: [id])
+  createdBy User      @relation("LeaveRequestCreatedBy", fields: [createdById], references: [id])
+  decidedBy User?     @relation("LeaveRequestDecidedBy", fields: [decidedById], references: [id])
+
+  @@index([userId, fromDate])
+  @@index([status])
+  @@index([fromDate])
+  @@index([typeId])
+  @@map("leave_requests")
+}
+
+/// A company holiday: not counted as a leave day. `source` is "outlook" for days imported from an Outlook calendar file.
+model Holiday {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  date      DateTime @unique @db.Date
+  name      String
+  source    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("holidays")
 }
 
 // ───────────────────────────── Money: invoices, payments, ledger ─────────────────────────────

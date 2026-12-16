@@ -16,6 +16,7 @@ type AuditModule =
   | "Invoices"
   | "Payroll"
   | "Teams"
+  | "Leave"
   | "Vault"
   | "Settings";
 

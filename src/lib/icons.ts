@@ -25,6 +25,7 @@ export const ICONS = {
   trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  leave: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9.5 15l2 2 3.5-3.5",
   trophy: "M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8",
   phone: "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2",
   car: "M5 17h14M6 17v2M18 17v2M4 13l2-6h12l2 6v4H4zM4 13h16",
