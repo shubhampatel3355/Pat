@@ -33,6 +33,10 @@ async function main() {
       data: { passwordHash: await hash(E2E.partner.password, ARGON2_OPTIONS), mustChangePassword: false, active: true, sessionVersion: { increment: 1 } },
     });
     await prisma.$executeRaw`DELETE FROM rate_limits WHERE key LIKE 'login:%'`;
+    // Finance starts on the app's own figures: TallyPrime's books only arrive in tally-finance.spec.ts.
+    await prisma.$executeRaw`DELETE FROM tally_vouchers`;
+    await prisma.$executeRaw`DELETE FROM tally_ledgers`;
+    await prisma.$executeRaw`DELETE FROM settings WHERE key = 'tally.books'`;
     console.log(`E2E database ${dbName} ready`);
   } finally {
     await prisma.$disconnect();

@@ -670,6 +670,71 @@ model TallyPayslip {
   @@map("tally_payslips")
 }
 
+/// What a TallyPrime ledger counts as on the Finance page, from the group it sits under.
+enum TallyLedgerKind {
+  /// Sales Accounts, Direct Incomes.
+  REVENUE
+  /// Indirect Incomes.
+  OTHER_INCOME
+  /// Direct and Indirect Expenses, Purchase Accounts.
+  EXPENSE
+  /// Sundry Debtors.
+  DEBTOR
+  /// Bank Accounts, Cash-in-Hand, Bank OD.
+  CASH
+  OTHER
+}
+
+/// TallyPrime's ledgers as of the last sync; replaced on every sync.
+model TallyLedger {
+  name         String          @id
+  parent       String
+  kind         TallyLedgerKind
+  /// Salaries and other pay: an expense the Payroll card counts.
+  payroll      Boolean         @default(false)
+  /// The balance today as Tally has it: negative for a debit balance.
+  balancePaise BigInt          @map("balance_paise")
+  syncedAt     DateTime        @map("synced_at") @db.Timestamptz(3)
+
+  @@map("tally_ledgers")
+}
+
+/// A voucher from TallyPrime's Day Book. Each month that syncs replaces the vouchers kept for it.
+model TallyVoucher {
+  id        String   @id @db.Uuid
+  date      DateTime @db.Date
+  /// "2026-04"
+  month     String
+  type      String
+  number    String?
+  party     String?
+  narration String?
+  syncedAt  DateTime @map("synced_at") @db.Timestamptz(3)
+
+  lines TallyVoucherLine[]
+
+  @@index([month])
+  @@index([date])
+  @@map("tally_vouchers")
+}
+
+/// One ledger's amount in a TallyPrime voucher.
+model TallyVoucherLine {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  voucherId   String   @map("voucher_id") @db.Uuid
+  /// The voucher's date, so totals for a period need no join.
+  date        DateTime @db.Date
+  ledger      String
+  /// As Tally has it: negative for a debit.
+  amountPaise BigInt   @map("amount_paise")
+
+  voucher TallyVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@index([voucherId])
+  @@index([date])
+  @@map("tally_voucher_lines")
+}
+
 // ───────────────────────────── Admin: vault ─────────────────────────────
 
 enum FolderKey {

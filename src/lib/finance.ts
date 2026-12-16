@@ -41,16 +41,20 @@ export const EXPENSE_CATEGORIES = ["Salaries", "Rent", "Marketing", "Cab", "Vend
 /** Payroll cost is the Salaries expense category; disbursed payroll runs post there. */
 export const PAYROLL_CATEGORY = "Salaries";
 
-/** Expenses card groups (prototype ticks: Vendors · Salaries · Mktg · Other). */
-const EXPENSE_GROUPS: { label: string; tick: string; categories: readonly string[] }[] = [
-  { label: "Vendors", tick: "Vendors", categories: ["Vendor payments"] },
+/**
+ * Expenses card groups (prototype ticks: Vendors · Salaries · Mktg · Other): the app's own categories, and TallyPrime's
+ * expense ledgers by name ("Advertisement" is marketing, "Purchase – Services" a vendor).
+ */
+const EXPENSE_GROUPS: { label: string; tick: string; categories: readonly string[]; names?: RegExp }[] = [
+  { label: "Vendors", tick: "Vendors", categories: ["Vendor payments"], names: /vendor|purchase|contract|outsourc|professional|consult/i },
   { label: "Salaries", tick: "Salaries", categories: ["Salaries"] },
-  { label: "Marketing", tick: "Mktg", categories: ["Marketing"] },
+  { label: "Marketing", tick: "Mktg", categories: ["Marketing"], names: /market|advertis|promotion|branding|campaign/i },
   { label: "Other", tick: "Other", categories: [] },
 ];
 
 export function expenseGroupOf(category: string): string {
-  return (EXPENSE_GROUPS.find((g) => g.categories.includes(category)) ?? EXPENSE_GROUPS[EXPENSE_GROUPS.length - 1]!).label;
+  const group = EXPENSE_GROUPS.find((g) => g.categories.includes(category)) ?? EXPENSE_GROUPS.find((g) => g.names?.test(category)) ?? EXPENSE_GROUPS[EXPENSE_GROUPS.length - 1]!;
+  return group.label;
 }
 
 export function groupExpenses(byCategory: { category: string; paise: number }[]): { label: string; tick: string; paise: number }[] {

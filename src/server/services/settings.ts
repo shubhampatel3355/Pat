@@ -155,17 +155,18 @@ export function integrationCards(): IntegrationCard[] {
     {
       mono: "TA",
       name: "Tally Prime",
-      kind: "Payroll",
-      description: "Payslips copied from TallyPrime's payroll by a sync program on the Tally PC.",
+      kind: "Payroll and accounts",
+      description: "Payslips, and the books behind the Finance page, copied from TallyPrime by a sync program on the Tally PC.",
       status: e.TALLY_SYNC_TOKEN ? "Connected" : "Off",
-      detail: e.TALLY_SYNC_TOKEN ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status on the Payroll page` : "Set TALLY_SYNC_TOKEN to take payslips from TallyPrime",
+      detail: e.TALLY_SYNC_TOKEN
+        ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status on the Payroll and Finance pages`
+        : "Set TALLY_SYNC_TOKEN to take payslips and the books from TallyPrime",
     },
   ];
   if (e.FEATURES.has("integrations-preview")) {
     cards.push(
       { mono: "WA", name: "WhatsApp Business API", kind: "Messaging", description: "Follow-up messages and task reminders on WhatsApp.", status: "Coming soon", detail: "Planned" },
       { mono: "GC", name: "Google Calendar", kind: "Calendar", description: "Follow-ups and BD meetings on each person's calendar.", status: "Coming soon", detail: "Planned" },
-      { mono: "TL", name: "Tally Prime ledgers", kind: "Accounting", description: "Nightly ledger sync with GST categories.", status: "Coming soon", detail: "Planned" },
       { mono: "RZ", name: "Razorpay", kind: "Payments", description: "Payment links on invoices, reconciled automatically.", status: "Coming soon", detail: "Planned" },
     );
   }

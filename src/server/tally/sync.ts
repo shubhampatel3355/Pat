@@ -5,16 +5,11 @@ import { writeAudit } from "../audit";
 import { db, type Tx } from "../db";
 import { logger } from "../logger";
 import { generatePayslips, TALLY_SYNC_SETTING, tallySyncState, type TallySyncState } from "../services/payroll";
-import { buildPayslips, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, tallyError, type PayHead, type Voucher } from "./parse";
-import { periodsOfRequest } from "./requests";
+import { ingestBooks, type BooksSummary } from "./books-sync";
+import { buildPayslips, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, TALLY_OFFLINE, tallyError, type PayHead, type Voucher } from "./parse";
+import { isBooksRequest, periodsOfRequest, type TallyResult } from "./requests";
 
-/** One of TallyPrime's replies, as the sync program on the Tally PC relays it. */
-export interface TallyResult {
-  id: string;
-  ok: boolean;
-  xml?: string;
-  error?: string;
-}
+export type { TallyResult } from "./requests";
 
 export interface TallySyncSummary {
   ok: boolean;
@@ -25,19 +20,56 @@ export interface TallySyncSummary {
   warnings?: string[];
   /** When Tally's reply had no payroll the app could read: its layout (tag names only, no values). */
   layout?: string[];
+  /** The books for the Finance page, when the sync included them. */
+  books?: BooksSummary;
 }
-
-const CONNECTION = /unable to connect|actively refused|no connection could be made|connection refused|timed out|ECONNREFUSED/i;
 
 function failure(message: string, layout?: string[]): TallySyncSummary {
   return { ok: false, message, ...(layout ? { layout } : {}) };
 }
 
 /**
- * Reads what TallyPrime sent, keeps each month's payslips, links Tally's employees to people in the app by name, and
- * refreshes the payroll run that's open for review. Months that synced replace what was kept for them before.
+ * Everything one sync sent: the payroll (payslips) and the books (the Finance page), each read on its own, so that one
+ * failing doesn't hold the other back.
  */
 export async function ingestTallySync(results: TallyResult[], agent: { version?: string; host?: string }): Promise<TallySyncSummary> {
+  const bookResults = results.filter((r) => isBooksRequest(r.id));
+  const payrollResults = results.filter((r) => !isBooksRequest(r.id));
+  const payroll = payrollResults.length ? await ingestPayroll(payrollResults, agent) : null;
+  const books = bookResults.length ? await ingestBooks(bookResults, payHeadsOf(results).heads) : null;
+  if (!books) return payroll ?? failure("The sync had nothing the app knows how to read");
+  if (!payroll) return { ok: books.ok, message: books.message, warnings: books.warnings, layout: books.layout, books };
+  return {
+    ...payroll,
+    ok: payroll.ok && books.ok,
+    // When TallyPrime wasn't answering, both say so: once is enough.
+    message: [...new Set([payroll.message, books.message])].join(" · "),
+    warnings: [...(payroll.warnings ?? []), ...(books.warnings ?? []).map((w) => `Books: ${w}`)],
+    layout: payroll.layout ?? books.layout,
+    books,
+  };
+}
+
+/** Tally's pay heads (which ledgers are earnings, deductions or employer costs), if the sync could read them. */
+function payHeadsOf(results: TallyResult[]): { heads: Map<string, PayHead> | null; warning?: string } {
+  const r = results.find((x) => x.id === "payheads");
+  if (!r?.ok || !r.xml) return { heads: null };
+  try {
+    const root = parseXml(r.xml);
+    const err = tallyError(root);
+    if (err) return { heads: null, warning: `Tally's pay head list: ${err}` };
+    const heads = parsePayHeads(root);
+    return { heads: heads.size ? heads : null };
+  } catch {
+    return { heads: null };
+  }
+}
+
+/**
+ * Reads the payroll TallyPrime sent, keeps each month's payslips, links Tally's employees to people in the app by
+ * name, and refreshes the payroll run that's open for review. Months that synced replace what was kept for them.
+ */
+async function ingestPayroll(results: TallyResult[], agent: { version?: string; host?: string }): Promise<TallySyncSummary> {
   const summary = await read(results).catch((err: unknown) => failure(`The app couldn't read TallyPrime's reply: ${(err as Error).message}`));
   if (!summary.ok || !("drafts" in summary)) {
     await saveState({ attempt: { at: new Date().toISOString(), ok: false, message: summary.message } });
@@ -64,15 +96,8 @@ async function read(results: TallyResult[]): Promise<Read> {
   if (!voucherResults.length) return failure("TallyPrime's payroll vouchers weren't in the sync");
   const warnings: string[] = [];
 
-  let payHeads: Map<string, PayHead> | null = null;
-  const heads = results.find((r) => r.id === "payheads");
-  if (heads?.ok && heads.xml) {
-    const root = parseXml(heads.xml);
-    const err = tallyError(root);
-    if (err) warnings.push(`Tally's pay head list: ${err}`);
-    else payHeads = parsePayHeads(root);
-    if (payHeads && !payHeads.size) payHeads = null;
-  }
+  const { heads: payHeads, warning } = payHeadsOf(results);
+  if (warning) warnings.push(warning);
   if (!payHeads) warnings.push("Tally's pay head list couldn't be read, so earnings and deductions were told apart by how they're posted");
 
   const vouchers: Voucher[] = [];
@@ -82,7 +107,7 @@ async function read(results: TallyResult[]): Promise<Read> {
     const type = r.id.split("|")[1]!;
     if (!r.ok || !r.xml) {
       const reason = r.error ?? "no reply";
-      return failure(CONNECTION.test(reason) ? "TallyPrime wasn't answering on the Tally PC (is it open, with the company loaded and set to act as a server?)" : `TallyPrime didn't send the ${type} vouchers: ${reason}`);
+      return failure(TALLY_OFFLINE.test(reason) ? "TallyPrime wasn't answering on the Tally PC (is it open, with the company loaded and set to act as a server?)" : `TallyPrime didn't send the ${type} vouchers: ${reason}`);
     }
     const root = parseXml(r.xml);
     const err = tallyError(root);

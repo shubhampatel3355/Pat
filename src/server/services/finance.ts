@@ -4,13 +4,15 @@ import { dateToIso, financialYear, fyMonths, fyOfIso, isoDateIST, isoToDate, mon
 import { AGEING_BUCKETS, ageingBucket, daysOverdue, financePeriod, PAYROLL_CATEGORY, sharePct, type FinancePeriod } from "@/lib/finance";
 import { toPaise } from "@/lib/money";
 import { db } from "../db";
+import { financeFromTally, tallyEntries, tallyFinanceOverview, tallyFinanceYears } from "./finance-tally";
 import { creditedPaise, outstandingPaise } from "./invoices";
 import { billingTotals, monthlyRevenue, revenueOf, type BillingTotals } from "./revenue";
 
 // Definitions (revenue, profit, receivables…) live in src/lib/finance.ts.
 
-/** Financial years that have invoices or ledger entries, newest first (always includes the current one). */
+/** Financial years that have invoices or ledger entries (or Tally vouchers), newest first (always includes the current one). */
 export async function financeYears(today = isoDateIST()): Promise<FinancialYear[]> {
+  if (await financeFromTally()) return tallyFinanceYears(today);
   const current = fyOfIso(today).startYear;
   const [invoice, entry] = await Promise.all([
     db.invoice.findFirst({ where: { type: "INVOICE" }, orderBy: { issueDate: "asc" }, select: { issueDate: true } }),
@@ -74,14 +76,16 @@ export interface LedgerRowDto {
   description: string;
   category: string;
   party: string | null;
-  mode: PaymentMode;
+  /** The payment mode (NEFT, UPI…), or for Tally's vouchers the bank and cash ledgers involved ("" when none). */
+  mode: PaymentMode | (string & {});
   amountPaise: number;
-  /** Payment-linked rows are reversed from Invoice and payroll rows from Payroll, never voided here. */
-  source: "payment" | "payroll" | "manual";
+  /** Payment-linked rows are reversed from Invoice and payroll rows from Payroll, never voided here; Tally's are Tally's. */
+  source: "payment" | "payroll" | "manual" | "tally";
   recordedBy: string;
 }
 
 export async function ledgerEntries(fromIso: string, toIso: string, take?: number): Promise<LedgerRowDto[]> {
+  if (await financeFromTally()) return tallyEntries(fromIso, toIso, take);
   const rows = await db.ledgerEntry.findMany({
     where: { deletedAt: null, entryDate: { gte: isoToDate(fromIso), lte: isoToDate(toIso) } },
     orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }],
@@ -104,7 +108,7 @@ export async function ledgerEntries(fromIso: string, toIso: string, take?: numbe
 
 // ── Receivables ───────────────────────────────────────────────────────────────
 
-interface ReceivableRow {
+export interface ReceivableRow {
   id: string;
   number: string;
   payeeName: string;
@@ -183,6 +187,9 @@ export interface MonthPoint {
 }
 
 export interface FinanceOverview {
+  /** "tally": every figure is from TallyPrime's books (see finance-tally.ts), synced at `syncedAt`. */
+  source: "app" | "tally";
+  syncedAt: string | null;
   period: FinancePeriod;
   billing: BillingTotals;
   revenue: { paise: number; prevPaise: number; months: MonthPoint[] };
@@ -196,6 +203,7 @@ export interface FinanceOverview {
 }
 
 export async function financeOverview(fy: FinancialYear, today = isoDateIST()): Promise<FinanceOverview> {
+  if (await financeFromTally()) return tallyFinanceOverview(fy, today);
   const period = financePeriod(fy, today);
   const [billing, prevBilling, revenueMonths, ledger, prevLedger, rec] = await Promise.all([
     billingTotals(period.from, period.to),
@@ -211,6 +219,8 @@ export async function financeOverview(fy: FinancialYear, today = isoDateIST()): 
   const prevRevenue = revenueOf(prevBilling);
   const profit = revenue + ledger.otherIncomePaise - ledger.expensePaise;
   return {
+    source: "app",
+    syncedAt: null,
     period,
     billing,
     revenue: { paise: revenue, prevPaise: prevRevenue, months: series((m) => revenueMonths.get(m) ?? 0) },

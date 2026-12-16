@@ -1,19 +1,25 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { z } from "zod";
+import { isoDateIST } from "@/lib/dates";
 import { env } from "@/server/env";
 import { rateLimit } from "@/server/rate-limit";
 import { bearerToken, metaFromHeaders } from "@/server/request";
+import { booksNeedPreviousYear } from "@/server/services/finance-tally";
 import { tallyRequests } from "@/server/tally/requests";
 import { ingestTallySync } from "@/server/tally/sync";
 
 /**
  * The sync program on the Tally PC (scripts/tally-sync.ps1):
  *  GET  → the export requests to put to TallyPrime;
- *  POST → TallyPrime's replies, which become each month's payslips.
+ *  POST → TallyPrime's replies, which become each month's payslips and the books on the Finance page. The program
+ *         gzips them (a year of Day Book XML is large); a plain JSON body is read too.
  * Signed in with TALLY_SYNC_TOKEN; without it set, this doesn't exist.
  */
 
+/** What may arrive over the wire, and what that may come to once unzipped. */
 const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_JSON_BYTES = 150 * 1024 * 1024;
 // Windows PowerShell 5.1 reads JSON without a charset as Latin-1, which would garble "·" and non-English names.
 const HEADERS = { "cache-control": "no-store", "content-type": "application/json; charset=utf-8" };
 
@@ -35,7 +41,8 @@ async function refuse(req: Request): Promise<Response | null> {
 export async function GET(req: Request) {
   const refused = await refuse(req);
   if (refused) return refused;
-  return json({ requests: tallyRequests() });
+  const today = isoDateIST();
+  return json({ requests: tallyRequests(today, { previousYear: await booksNeedPreviousYear(today) }) });
 }
 
 const bodySchema = z.object({
@@ -43,15 +50,24 @@ const bodySchema = z.object({
   results: z
     .array(z.object({ id: z.string().max(300), ok: z.boolean(), xml: z.string().optional(), error: z.string().max(2000).optional() }))
     .min(1)
-    .max(20),
+    .max(60),
 });
 
 export async function POST(req: Request) {
   const refused = await refuse(req);
   if (refused) return refused;
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return json({ ok: false, message: "Too much data in one sync" }, 413);
-  const text = await req.text();
-  if (text.length > MAX_BYTES) return json({ ok: false, message: "Too much data in one sync" }, 413);
+  const tooMuch = () => json({ ok: false, message: "Too much data in one sync" }, 413);
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return tooMuch();
+  const raw = Buffer.from(await req.arrayBuffer());
+  if (raw.length > MAX_BYTES) return tooMuch();
+  let text: string;
+  try {
+    // gzip starts with 1f 8b, which JSON never does.
+    text = (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw, { maxOutputLength: MAX_JSON_BYTES }) : raw).toString("utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") return tooMuch();
+    return json({ ok: false, message: "The sync program's upload was damaged on the way; it will try again" }, 400);
+  }
   let body: z.infer<typeof bodySchema>;
   try {
     body = bodySchema.parse(JSON.parse(text.replace(/^﻿/, "")));

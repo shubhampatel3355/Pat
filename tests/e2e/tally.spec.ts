@@ -34,7 +34,9 @@ async function syncFromTally(request: APIRequestContext, body: string) {
   expect(plan.status()).toBe(200);
   const { requests } = (await plan.json()) as { requests: { id: string; body: string }[] };
   expect(requests.every((r) => /<TALLYREQUEST>Export/.test(r.body))).toBe(true);
-  const results = requests.map((r) => ({ id: r.id, ok: true, xml: r.id === "payheads" ? payHeads : vouchers(thisMonth(), body) }));
+  // The payroll only: the books (groups, ledgers, Day Book) have their own spec.
+  const payroll = requests.filter((r) => r.id === "payheads" || r.id.startsWith("vouchers|"));
+  const results = payroll.map((r) => ({ id: r.id, ok: true, xml: r.id === "payheads" ? payHeads : vouchers(thisMonth(), body) }));
   const res = await request.post("/api/integrations/tally", { headers: auth, data: { agent: { version: "e2e" }, results } });
   return { status: res.status(), body: (await res.json()) as { ok: boolean; message: string; unlinked?: string[] } };
 }

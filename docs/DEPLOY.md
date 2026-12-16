@@ -393,19 +393,40 @@ To check it works, raise a test invoice. The email should appear in the raiser's
 With `MAIL_DRIVER=graph`, every other email (invites, resets, invoices to clients) also goes out through Microsoft 365,
 from the `MAIL_FROM` mailbox, and the `SMTP_*` variables aren't needed.
 
-## Payslips from TallyPrime
+## Payslips and Finance from TallyPrime
 
-If payroll is processed in TallyPrime, the app can copy each month's payslips from it instead of calculating them from
-CTCs. The figures match Tally pay head by pay head (Basic, HRA, PF, PT, TDS and so on, named as in Tally).
-Approving and disbursing still happen in the app, which emails the payslip PDFs and shows employees their payslips.
+If the accounts and payroll are kept in TallyPrime, the app can read them from there:
+- **Payslips** are copied from Tally's payroll instead of being calculated from CTCs. The figures match Tally pay head by
+  pay head (Basic, HRA, PF, PT, TDS and so on, named as in Tally). Approving and disbursing still happen in the app,
+  which emails the payslip PDFs and shows employees their payslips.
+- **The Finance page** shows Tally's books: revenue, expenses, profit, collections, payroll and receivables, and Tally's
+  vouchers as the recent entries. Entries are then made in Tally only; Add entry is hidden.
 
 How it works:
 - A small PowerShell program, [scripts/tally-sync.ps1](../scripts/tally-sync.ps1), runs every 30 minutes on the Windows
   PC where TallyPrime is open.
-- It asks TallyPrime for the last three months of payroll vouchers and the pay head list, and posts Tally's replies to
-  the app over HTTPS.
-- The PC only makes outgoing connections, and the program refuses anything that isn't a read from Tally.
+- It asks TallyPrime for the last three months of payroll vouchers and the pay head list, and for the books: the group
+  and ledger lists (with today's balances) and the Day Book, month by month, for this financial year. Last year's Day
+  Book is read once a day, for the year-on-year comparisons.
+- It posts Tally's replies to the app over HTTPS, gzipped. The PC only makes outgoing connections, and the program
+  refuses anything that isn't a read from Tally.
 - Employer contributions (employer PF, admin charges, gratuity) are left out of payslips, as in Tally.
+- The Finance page switches to Tally's books after the first sync that reads them. Until then it shows the app's own
+  figures.
+
+What each Finance figure is, from Tally's groups:
+
+| Figure | From |
+| --- | --- |
+| Revenue | Sales Accounts and Direct Incomes (excl. GST, net of credit notes) |
+| Other income | Indirect Incomes |
+| Expenses | Direct and Indirect Expenses, Purchase Accounts |
+| Profit | Revenue + other income − expenses (before stock) |
+| Collections | Money into Bank Accounts and Cash-in-Hand (transfers between them left out) |
+| Payroll | Expense ledgers that are pay heads, or named or grouped as salaries or wages |
+| Receivables | What Sundry Debtors owe today (balances, so there's no ageing by due date) |
+
+Sub-groups count as the group they sit under, and renamed predefined groups are still recognised.
 
 1. **TallyPrime:** go to Help (F1) → Settings → Connectivity → Client/Server configuration and set "TallyPrime acts
    as" to **Server**, port **9000**. Keep TallyPrime open, with the company loaded, during office hours.
@@ -417,7 +438,8 @@ How it works:
    - Only if salaries use voucher types other than `Payroll`, set `TALLY_PAYROLL_VOUCHER_TYPES` (comma-separated).
    - Redeploy.
 
-   From then on, payslips come from Tally and the app no longer calculates them from CTCs.
+   From then on, payslips come from Tally and the app no longer calculates them from CTCs. The Finance page follows after
+   the first sync.
 3. **On the Tally PC:** copy `tally-sync.ps1` into a folder of its own, e.g. `C:\PatMichaelsOS`. Open PowerShell
    there and run:
 
@@ -430,7 +452,9 @@ How it works:
    - The token is stored encrypted for that Windows user only.
    - Activity goes to `tally-sync.log` in the same folder.
    - To stop syncing: run it with `-Uninstall`.
-4. **In the app, Payroll page:**
+4. **In the app, Finance page:** after the first sync, the page says "From TallyPrime · synced …" and shows Tally's
+   figures. Any notes from the sync are listed under it, for example a ledger the app couldn't class.
+5. **In the app, Payroll page:**
    - The **TallyPrime payroll** panel shows the last sync.
    - Employees whose name in Tally matches someone on payroll are linked automatically. Link anyone else from the
      list; until they're linked, their payslip isn't made.
@@ -441,6 +465,8 @@ How it works:
 If something's wrong, the panel says what:
 - "TallyPrime wasn't answering": Tally is closed, the company isn't loaded, or step 1 isn't set.
 - "refused the Payroll vouchers": the voucher type name differs (see `TALLY_PAYROLL_VOUCHER_TYPES`).
+- "No ledger is under Sales Accounts or Direct Incomes": income is booked under a group the app doesn't recognise as
+  revenue. Move those ledgers under Sales Accounts or Direct Incomes in Tally (or a group beneath them).
 - A layout the app can't read: the server log lists the reply's layout (tag names only, no amounts), so the reader can
   be adjusted. The requests are sent from the app, so fixing this needs an app deploy, not a reinstall on the Tally PC.
 

@@ -1,7 +1,7 @@
 import "server-only";
 import ExcelJS from "exceljs";
 import type { CompanyProfile } from "@/lib/company";
-import { isoToDate } from "@/lib/dates";
+import { formatDateTime, isoToDate } from "@/lib/dates";
 import { expenseGroupOf, safeCellText, sharePct } from "@/lib/finance";
 import { PAYMENT_MODES } from "@/lib/invoice";
 import type { FinanceReport } from "../services/finance";
@@ -69,23 +69,34 @@ export async function financeWorkbook(report: FinanceReport, company: CompanyPro
     const change = before === null ? null : sharePct(now - before, before);
     return ws.addRow([label, rupees(now), before === null ? null : rupees(before), change]);
   };
-  line("Fees invoiced (excl. GST)", o.billing.invoiceFeesPaise, null);
-  line("Less credit notes (excl. GST)", -o.billing.creditFeesPaise, null);
-  line("Revenue (excl. GST)", o.revenue.paise, o.revenue.prevPaise).font = { bold: true };
+  const tally = o.source === "tally";
+  if (!tally) {
+    line("Fees invoiced (excl. GST)", o.billing.invoiceFeesPaise, null);
+    line("Less credit notes (excl. GST)", -o.billing.creditFeesPaise, null);
+  }
+  line(tally ? "Sales and direct income (excl. GST)" : "Revenue (excl. GST)", o.revenue.paise, o.revenue.prevPaise).font = { bold: true };
   line("Other income", o.otherIncomePaise, null);
   line("Expenses", o.expenses.paise, o.expenses.prevPaise);
   line("Profit", o.profit.paise, o.profit.prevPaise).font = { bold: true };
   ws.addRow(["Profit margin", null, null, o.profit.marginPct]);
-  line("Collections (incl. GST)", o.collections.paise, o.collections.prevPaise);
-  line("Payroll (Salaries)", o.payroll.paise, o.payroll.prevPaise);
-  line("Receivables outstanding today (incl. GST)", o.receivables.outstandingPaise, null);
-  line("  of which overdue", o.receivables.overduePaise, null);
-  line("Billed in the period (incl. GST, net of credit notes)", o.receivables.billedPaise, null);
+  line(tally ? "Collections (money into bank and cash)" : "Collections (incl. GST)", o.collections.paise, o.collections.prevPaise);
+  line(tally ? "Payroll (salary and pay head ledgers)" : "Payroll (Salaries)", o.payroll.paise, o.payroll.prevPaise);
+  line(tally ? "Receivables: Sundry Debtors' balances today" : "Receivables outstanding today (incl. GST)", o.receivables.outstandingPaise, null);
+  if (!tally) line("  of which overdue", o.receivables.overduePaise, null);
+  line(tally ? "Billed to Sundry Debtors in the period" : "Billed in the period (incl. GST, net of credit notes)", o.receivables.billedPaise, null);
   ws.addRow(["Collected of the period's billing", null, null, o.receivables.collectedPct]);
   ws.addRow([]);
   for (const note of [
-    "Revenue: fees on tax invoices issued in the period, excluding GST, net of credit notes.",
-    "Profit = revenue + other income (receipts not tied to an invoice payment) − expenses.",
+    ...(tally
+      ? [
+          `Figures are TallyPrime's books${o.syncedAt ? `, as synced ${formatDateTime(new Date(o.syncedAt))}` : ""}.`,
+          "Revenue: Sales Accounts and Direct Incomes. Other income: Indirect Incomes. Expenses: Direct and Indirect Expenses and Purchase Accounts.",
+          "Profit = revenue + other income − expenses, before stock.",
+        ]
+      : [
+          "Revenue: fees on tax invoices issued in the period, excluding GST, net of credit notes.",
+          "Profit = revenue + other income (receipts not tied to an invoice payment) − expenses.",
+        ]),
     p.toDate ? "The financial year is still running: figures are year to date and compared with the same dates last year." : "Compared with the previous financial year.",
   ])
     ws.addRow([note]).font = { italic: true, color: { argb: "FF55555A" } };
@@ -126,28 +137,41 @@ export async function financeWorkbook(report: FinanceReport, company: CompanyPro
     ["Total", null, rupees(o.expenses.paise), o.expenses.paise ? 100 : null],
   );
 
-  // Receivables
+  // Receivables (in TallyPrime: what each Sundry Debtor owes today)
   const rec = o.receivables;
-  addTable(
-    wb,
-    "Receivables",
-    [
-      { header: "Invoice", width: 16 },
-      { header: "Client", width: 32 },
-      { header: "Issued", width: 13, kind: "date" },
-      { header: "Due", width: 13, kind: "date" },
-      { header: "Total (₹)", width: 16, kind: "money" },
-      { header: "Paid (₹)", width: 16, kind: "money" },
-      { header: "Credited (₹)", width: 16, kind: "money" },
-      { header: "Outstanding (₹)", width: 17, kind: "money" },
-      { header: "Days overdue", width: 13, kind: "int" },
-      { header: "Ageing", width: 13 },
-    ],
-    rec.open.map((r) => [r.number, r.payeeName, isoToDate(r.issueDate), r.dueDate ? isoToDate(r.dueDate) : null, rupees(r.totalPaise), rupees(r.paidPaise), rupees(r.creditedPaise), rupees(r.outstandingPaise), r.daysOverdue, rec.ageing[r.bucket]!.label]),
-    ["Total", null, null, null, null, null, null, rupees(rec.outstandingPaise), null, null],
-  );
+  if (tally) {
+    addTable(
+      wb,
+      "Receivables",
+      [
+        { header: "Party", width: 40 },
+        { header: "Outstanding (₹)", width: 17, kind: "money" },
+      ],
+      rec.open.map((r) => [r.payeeName, rupees(r.outstandingPaise)]),
+      ["Total", rupees(rec.outstandingPaise)],
+    );
+  } else {
+    addTable(
+      wb,
+      "Receivables",
+      [
+        { header: "Invoice", width: 16 },
+        { header: "Client", width: 32 },
+        { header: "Issued", width: 13, kind: "date" },
+        { header: "Due", width: 13, kind: "date" },
+        { header: "Total (₹)", width: 16, kind: "money" },
+        { header: "Paid (₹)", width: 16, kind: "money" },
+        { header: "Credited (₹)", width: 16, kind: "money" },
+        { header: "Outstanding (₹)", width: 17, kind: "money" },
+        { header: "Days overdue", width: 13, kind: "int" },
+        { header: "Ageing", width: 13 },
+      ],
+      rec.open.map((r) => [r.number, r.payeeName, isoToDate(r.issueDate), r.dueDate ? isoToDate(r.dueDate) : null, rupees(r.totalPaise), rupees(r.paidPaise), rupees(r.creditedPaise), rupees(r.outstandingPaise), r.daysOverdue, rec.ageing[r.bucket]!.label]),
+      ["Total", null, null, null, null, null, null, rupees(rec.outstandingPaise), null, null],
+    );
+  }
 
-  // Invoice register
+  // Invoice register (invoices raised in the app, also when the figures above are TallyPrime's)
   addTable(
     wb,
     "Invoices",
@@ -181,7 +205,7 @@ export async function financeWorkbook(report: FinanceReport, company: CompanyPro
       { header: "Category", width: 18 },
       { header: "Description", width: 46 },
       { header: "Party", width: 26 },
-      { header: "Mode", width: 10 },
+      { header: tally ? "Bank / cash" : "Mode", width: tally ? 22 : 10 },
       { header: "Amount (₹)", width: 17, kind: "money" },
       { header: "Source", width: 16 },
       { header: "Recorded by", width: 20 },
@@ -194,7 +218,7 @@ export async function financeWorkbook(report: FinanceReport, company: CompanyPro
       e.party,
       MODE[e.mode] ?? e.mode,
       (e.type === "INCOME" ? 1 : -1) * rupees(e.amountPaise),
-      e.source === "payment" ? "Invoice payment" : e.source === "payroll" ? "Payroll" : "Manual entry",
+      e.source === "payment" ? "Invoice payment" : e.source === "payroll" ? "Payroll" : e.source === "tally" ? "TallyPrime" : "Manual entry",
       e.recordedBy,
     ]),
   );

@@ -55,7 +55,8 @@ interface QuickCreateItem {
   href: string;
 }
 
-export function quickCreateFor(user: SessionUser): QuickCreateItem[] {
+/** `financeEntries`: false while Finance shows TallyPrime's books, where expenses are entered in Tally instead. */
+export function quickCreateFor(user: SessionUser, financeEntries = true): QuickCreateItem[] {
   const items: (QuickCreateItem & { allowed: boolean })[] = [
     { label: "New lead", icon: "leads", href: "/wip?new=1", allowed: can(user, "create", { type: "wip" }) },
     { label: "Task", icon: "followups", href: "/follow-ups?new=task", allowed: can(user, "create", { type: "task" }) },
@@ -63,7 +64,7 @@ export function quickCreateFor(user: SessionUser): QuickCreateItem[] {
     { label: "Meeting", icon: "bizdev", href: "/business-development?new=1", allowed: can(user, "create", { type: "bd" }) },
     { label: "Book cab", icon: "car", href: "/vehicles", allowed: can(user, "create", { type: "cab" }) },
     { label: "Raise invoice", icon: "invoice", href: "/invoices", allowed: can(user, "create", { type: "invoice" }) },
-    { label: "Expense", icon: "finance", href: "/finance?expense=1", allowed: can(user, "record", { type: "finance" }) },
+    { label: "Expense", icon: "finance", href: "/finance?expense=1", allowed: financeEntries && can(user, "record", { type: "finance" }) },
   ];
   return items.filter((i) => i.allowed).map(({ allowed: _a, ...i }) => i);
 }

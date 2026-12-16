@@ -9,6 +9,7 @@ import { can, has, isAdminOrOwner, isOwner, type SessionUser } from "../policy";
 import { listBdMeetings } from "../services/bd";
 import { dashboardData } from "../services/dashboard";
 import { financeOverview, financeYears, ledgerEntries } from "../services/finance";
+import { financeFromTally } from "../services/finance-tally";
 import { incentiveFor } from "../services/incentive";
 import { invoicePrefill, listDocuments, peekNumber } from "../services/invoices";
 import { latestRun, nextRunPeriod, payrollEmployees } from "../services/payroll";
@@ -36,13 +37,13 @@ const greeting = (hour: number) => (hour < 12 ? "Good morning" : hour < 17 ? "Go
 
 /** Signed-in user, what they may open (same filter as the web sidebar) and server facts the app needs. */
 export async function meView(user: SessionUser) {
-  const view = await viewFor(user, "company");
+  const [view, fromTally] = await Promise.all([viewFor(user, "company"), financeFromTally()]);
   const company = companyProfile();
   return {
     user: { id: user.id, name: user.name, firstName: user.firstName, initials: user.initials, email: user.email, role: user.role, title: user.title, mustChangePassword: user.mustChangePassword },
     perms: user.role === "OWNER" ? PERMISSION_KEYS : PERMISSION_KEYS.filter((k) => user.perms.has(k)),
     nav: navFor(user),
-    quickCreate: quickCreateFor(user),
+    quickCreate: quickCreateFor(user, !fromTally),
     partners: view.canSwitch ? view.partners : [],
     company: { shortName: company.shortName, legalName: company.legalName },
     appUrl: env().APP_URL.replace(/\/$/, ""),
@@ -115,7 +116,7 @@ export async function financeView(user: SessionUser, requestedFy: number) {
     overview,
     entries,
     today,
-    can: { record: can(user, "record", { type: "finance" }), export: can(user, "export", { type: "finance" }) },
+    can: { record: overview.source !== "tally" && can(user, "record", { type: "finance" }), export: can(user, "export", { type: "finance" }) },
   };
 }
 

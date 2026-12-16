@@ -118,6 +118,9 @@ export function amountPaise(text: string): number {
 
 const yes = (t: string) => /^yes$/i.test(t.trim());
 
+/** How the sync program reports that TallyPrime wasn't there to ask. */
+export const TALLY_OFFLINE = /unable to connect|actively refused|no connection could be made|connection refused|timed out|ECONNREFUSED/i;
+
 // ── Pay heads ─────────────────────────────────────────────────────────────────
 
 export type PayHeadKind = "earning" | "deduction" | "employer";

@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-  Copies TallyPrime's payroll into Pat Michaels OS. Runs on the Windows PC where TallyPrime is open.
+  Copies TallyPrime's payroll and books into Pat Michaels OS. Runs on the Windows PC where TallyPrime is open.
 
 .DESCRIPTION
   Asks the app which reports it needs, asks TallyPrime for them (http://localhost:9000 by default) and posts
-  Tally's replies to the app over HTTPS. It only ever reads from Tally: it refuses any request that isn't an export.
+  Tally's replies to the app over HTTPS (gzipped). It only ever reads from Tally: it refuses any request that isn't an
+  export.
   Nothing is installed and no port is opened; the PC only makes outgoing connections.
 
   First time (asks for the app address and the sync token, then syncs every 30 minutes on its own):
@@ -21,7 +22,7 @@
 param([switch]$Setup, [switch]$Uninstall)
 
 $ErrorActionPreference = "Stop"
-$Version = "1.0"
+$Version = "1.1"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigPath = Join-Path $Here "tally-sync.config.json"
 $LogPath = Join-Path $Here "tally-sync.log"
@@ -67,6 +68,15 @@ function Invoke-Tally([string]$TallyUrl, [string]$Body) {
   return ConvertFrom-TallyBytes $res.RawContentStream.ToArray()
 }
 
+# A year of Day Book XML is large; it shrinks about tenfold.
+function ConvertTo-Gzip([byte[]]$Bytes) {
+  $out = New-Object IO.MemoryStream
+  $gz = New-Object IO.Compression.GZipStream($out, [IO.Compression.CompressionMode]::Compress)
+  $gz.Write($Bytes, 0, $Bytes.Length)
+  $gz.Close()
+  return ,$out.ToArray()
+}
+
 # The app explains a refusal in its reply ({ "message": ... }); Windows PowerShell keeps that body on the exception.
 function Get-ErrorText($ErrorRecord) {
   $text = $null
@@ -105,8 +115,9 @@ function Invoke-Sync {
   }
 
   $json = @{ agent = @{ version = $Version; host = $env:COMPUTERNAME }; results = $results } | ConvertTo-Json -Depth 6 -Compress
+  $body = ConvertTo-Gzip ([Text.Encoding]::UTF8.GetBytes($json))
   try {
-    $reply = Invoke-RestMethod -Uri $endpoint -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($json)) -ContentType "application/json; charset=utf-8" -TimeoutSec 300
+    $reply = Invoke-RestMethod -Uri $endpoint -Method Post -Headers $headers -Body $body -ContentType "application/gzip" -TimeoutSec 600
     Write-Log $reply.message
     foreach ($w in @($reply.warnings)) { if ($w) { Write-Log "  note: $w" } }
   } catch {
@@ -136,7 +147,7 @@ function Invoke-Setup {
   $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
   $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 30)
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "Copies TallyPrime's payroll into Pat Michaels OS every 30 minutes while this user is signed in." -Force | Out-Null
+  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "Copies TallyPrime's payroll and books into Pat Michaels OS every 30 minutes while this user is signed in." -Force | Out-Null
   Write-Host "Scheduled: syncs every 30 minutes while you're signed in to Windows ('$TaskName' in Task Scheduler)."
 }
 

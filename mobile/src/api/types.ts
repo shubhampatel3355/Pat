@@ -366,6 +366,9 @@ export interface ReceivableRow {
 }
 
 export interface FinanceOverview {
+  /** "tally": the figures are TallyPrime's books, synced at `syncedAt` (older servers don't send these). */
+  source?: "app" | "tally";
+  syncedAt?: string | null;
   period: { fy: FinancialYearInfo; toDate: boolean; from: string; to: string; label: string; prevFrom: string; prevTo: string };
   billing: { invoiceCount: number; invoiceFeesPaise: number; invoiceTotalPaise: number; creditCount: number; creditFeesPaise: number; creditTotalPaise: number };
   revenue: { paise: number; prevPaise: number; months: MonthPoint[] };
@@ -394,9 +397,10 @@ export interface LedgerRow {
   description: string;
   category: string;
   party: string | null;
-  mode: PaymentMode;
+  /** A payment mode (NEFT, UPI…), or for TallyPrime's vouchers the bank and cash ledgers ("" when none). */
+  mode: PaymentMode | (string & {});
   amountPaise: number;
-  source: "payment" | "payroll" | "manual";
+  source: "payment" | "payroll" | "manual" | "tally";
   recordedBy: string;
 }
 

@@ -82,28 +82,30 @@ export function FinanceReportDocument({ view, company }: { view: FinanceReportVi
       </div>
 
       <div style={SECTION}>
-        <span style={DOC_LABEL}>Receivables ageing</span>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 8 }}>
-          {view.ageing.map((a) => (
-            <div key={a.label} style={{ borderRadius: 12, padding: "10px 12px", background: "#F2F6FC", display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={{ fontSize: 11, color: "#55555A" }}>
-                {a.label} · {a.count}
-              </span>
-              <span style={{ fontSize: 14, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{a.value}</span>
-            </div>
-          ))}
-        </div>
+        <span style={DOC_LABEL}>{view.fromTally ? "Receivables (Sundry Debtors)" : "Receivables ageing"}</span>
+        {view.ageing.length > 0 && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 8 }}>
+            {view.ageing.map((a) => (
+              <div key={a.label} style={{ borderRadius: 12, padding: "10px 12px", background: "#F2F6FC", display: "flex", flexDirection: "column", gap: 2 }}>
+                <span style={{ fontSize: 11, color: "#55555A" }}>
+                  {a.label} · {a.count}
+                </span>
+                <span style={{ fontSize: 14, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{a.value}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {view.receivables.length > 0 && (
           <div style={TABLE}>
             <div style={{ ...HEAD, gridTemplateColumns: recCols }}>
-              <span>Invoice</span>
-              <span>Client</span>
+              <span>{view.fromTally ? "" : "Invoice"}</span>
+              <span>{view.fromTally ? "Party" : "Client"}</span>
               <span>Due</span>
               <span style={{ textAlign: "right" }}>Overdue</span>
               <span style={{ textAlign: "right" }}>Outstanding</span>
             </div>
             {view.receivables.map((r) => (
-              <div key={r.number} style={{ ...ROW, gridTemplateColumns: recCols }}>
+              <div key={r.number + r.client} style={{ ...ROW, gridTemplateColumns: recCols }}>
                 <span>{r.number}</span>
                 <span style={CLIP}>{r.client}</span>
                 <span>{r.due}</span>
@@ -113,7 +115,7 @@ export function FinanceReportDocument({ view, company }: { view: FinanceReportVi
             ))}
           </div>
         )}
-        {view.moreReceivables > 0 && <span style={{ fontSize: 11, color: "#55555A" }}>…and {view.moreReceivables} more open invoices (see the Excel export).</span>}
+        {view.moreReceivables > 0 && <span style={{ fontSize: 11, color: "#55555A" }}>…and {view.moreReceivables} more {view.fromTally ? "parties" : "open invoices"} (see the Excel export).</span>}
       </div>
 
       <div style={{ margin: "20px 36px 0", padding: "12px 14px", borderRadius: 12, background: "#F2F6FC", fontSize: 11, lineHeight: "16px", color: "#33415C", display: "flex", flexDirection: "column", gap: 4, breakInside: "avoid" }}>

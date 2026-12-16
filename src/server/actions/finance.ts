@@ -8,14 +8,21 @@ import { ledgerEntryInputSchema, voidLedgerEntrySchema } from "@/lib/schemas/fin
 import { writeAudit } from "../audit";
 import { db } from "../db";
 import { can } from "../policy";
+import { financeFromTally } from "../services/finance-tally";
 import { defineAction, UserError } from "./define";
 
 const kindOf = (type: "INCOME" | "EXPENSE") => (type === "INCOME" ? "income" : "expense");
+
+/** While Finance shows TallyPrime's books, entries are made in Tally: one made here would never show. */
+async function refuseWhileTally() {
+  if (await financeFromTally()) throw new UserError("Finance shows TallyPrime's books, so enter this in TallyPrime; it appears here after the next sync");
+}
 
 export const addLedgerEntryAction = defineAction({
   schema: ledgerEntryInputSchema,
   authorize: (user) => can(user, "record", { type: "finance" }),
   handler: async ({ user, input, meta }) => {
+    await refuseWhileTally();
     if (input.entryDate > isoDateIST()) throw new UserError("The date can't be in the future", { entryDate: "In the future" });
     const entry = await db.$transaction(async (tx) => {
       const created = await tx.ledgerEntry.create({
@@ -52,6 +59,7 @@ export const voidLedgerEntryAction = defineAction({
   schema: voidLedgerEntrySchema,
   authorize: (user) => can(user, "record", { type: "finance" }),
   handler: async ({ user, input, meta }) => {
+    await refuseWhileTally();
     const entry = await db.ledgerEntry.findFirst({ where: { id: input.id, deletedAt: null } });
     if (!entry) throw new UserError("That entry has already been voided");
     if (entry.paymentId) throw new UserError("This receipt comes from an invoice payment, so it can't be voided here");
