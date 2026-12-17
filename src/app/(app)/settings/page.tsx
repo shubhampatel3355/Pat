@@ -3,8 +3,11 @@ import { notFound } from "next/navigation";
 import { AuditTab, GeneralTab, IntegrationsTab, RolesTab, SettingsScreen, type SettingsTab } from "@/components/settings/settings-screen";
 import { fyOfIso, fyQuarterOfIso, isoDateIST } from "@/lib/dates";
 import { requireUser } from "@/server/auth/session";
+import { env } from "@/server/env";
+import { logger } from "@/server/logger";
 import { can, has, isAdminOrOwner, isOwner } from "@/server/policy";
 import { AUDIT_MODULES, auditPage, companyRows, integrationCards, preferenceRows, rolesMatrix, targetsView } from "@/server/services/settings";
+import { tallyStatus } from "@/server/services/tally-status";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -35,7 +38,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   } else if (tab === "roles") {
     body = <RolesTab matrix={await rolesMatrix()} canEdit={isOwner(user)} />;
   } else if (tab === "integrations") {
-    body = <IntegrationsTab cards={integrationCards()} />;
+    // The rest of the tab is the server configuration; the sync status is read from the database.
+    const tally = env().TALLY_SYNC_TOKEN
+      ? await tallyStatus().catch((err: unknown) => {
+          logger.error({ err: (err as Error).message }, "tally status failed");
+          return "unavailable" as const;
+        })
+      : null;
+    body = <IntegrationsTab cards={integrationCards()} tally={tally} />;
   } else {
     const moduleParam = param("module");
     const auditModule = moduleParam && (AUDIT_MODULES as readonly string[]).includes(moduleParam) ? moduleParam : null;

@@ -36,6 +36,7 @@ async function syncFromTally(request: APIRequestContext, body: string) {
   expect(requests.every((r) => /<TALLYREQUEST>Export/.test(r.body))).toBe(true);
   // The payroll only: the books (groups, ledgers, Day Book) have their own spec.
   const payroll = requests.filter((r) => r.id === "payheads" || r.id.startsWith("vouchers|"));
+  expect(payroll.length).toBeGreaterThan(1);
   const results = payroll.map((r) => ({ id: r.id, ok: true, xml: r.id === "payheads" ? payHeads : vouchers(thisMonth(), body) }));
   const res = await request.post("/api/integrations/tally", { headers: auth, data: { agent: { version: "e2e" }, results } });
   return { status: res.status(), body: (await res.json()) as { ok: boolean; message: string; unlinked?: string[] } };
@@ -45,13 +46,19 @@ test("payslips come from TallyPrime's payroll, and Tally's employees are linked 
   // Only the Tally PC, with the token, can use the sync endpoint.
   expect((await request.get("/api/integrations/tally", { headers: { authorization: "Bearer not-the-token-0123456789abcdef0123" } })).status()).toBe(401);
 
+  // The payroll is read every 30 minutes; Sync now in Settings has it read at the Tally PC's next run, whenever it was last.
+  await signIn(page, E2E.admin.email, E2E.admin.password);
+  await page.goto("/settings?tab=integrations");
+  await page.getByRole("region", { name: "TallyPrime sync" }).getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByText("The Tally PC will sync at its next run (every 30 minutes)")).toBeVisible();
+
+  // An older sync program (no version header) sends the whole run in one upload; it still works.
   const stranger = `Tally Only ${Date.now().toString().slice(-6)}`;
   const sync = await syncFromTally(request, entry("Neha Sharma", 30000) + entry(stranger, 25000));
   expect(sync.status).toBe(200);
   expect(sync.body.ok).toBe(true);
   expect(sync.body.unlinked).toEqual([stranger]);
 
-  await signIn(page, E2E.admin.email, E2E.admin.password);
   await page.goto("/payroll");
   const panel = page.getByRole("region", { name: "TallyPrime payroll" });
   await expect(panel.getByText(/^Synced /)).toBeVisible();

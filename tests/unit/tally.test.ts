@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { payslipFromTally, payslipLines, sumComponents } from "@/lib/payroll";
-import { amountPaise, buildPayslips, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, tallyError } from "@/server/tally/parse";
+import { amountPaise, buildPayslips, errorText, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, tallyError } from "@/server/tally/parse";
 
 // Sample replies shaped like TallyPrime's (made-up people and figures).
 
@@ -122,6 +122,15 @@ describe("reading TallyPrime's replies", () => {
     expect(lines.join("\n")).not.toMatch(/Neha|30000/);
   });
 
+  it("keeps the rows a database error quotes out of what's stored, shown and logged", () => {
+    const refused = Object.assign(new Error("Unique constraint failed\n  data: { name: \"Acme Realty\", balancePaise: 15400000n }"), { name: "PrismaClientKnownRequestError", code: "P2002" });
+    expect(errorText(refused)).toBe("database error P2002");
+    expect(errorText(Object.assign(new Error("Argument `balancePaise`: 15400000"), { name: "PrismaClientValidationError" }))).toBe("database error");
+    // Anything else is the reader's own ("Unclosed tag 'LEDGER'"), and says what's wrong.
+    expect(errorText(new Error("Unclosed tag 'LEDGER'"))).toBe("Unclosed tag 'LEDGER'");
+    expect(errorText(null)).toBe("unknown error");
+  });
+
   it("reads Tally's amounts and matches names loosely", () => {
     expect(amountPaise("-15,000.50")).toBe(-1500050);
     expect(amountPaise(" 200.00 ")).toBe(20000);
@@ -177,18 +186,23 @@ describe("what the Tally PC is asked for", () => {
     });
   });
 
-  it("is read-only exports of the pay heads and three months of each payroll voucher type", async () => {
-    const { tallyRequests, periodsOfRequest } = await import("@/server/tally/requests");
-    const requests = tallyRequests("2026-12-16");
+  it("is read-only exports of the pay heads and three months of each payroll voucher type, uploaded together", async () => {
+    const { requestsFor, periodsOfRequest, reportOfRequest } = await import("@/server/tally/requests");
+    const requests = requestsFor("payroll", "2026-12-16");
     expect(requests.map((r) => r.id)).toEqual(["payheads", "vouchers|Payroll|2026-10|2026-12", "vouchers|Salary|2026-10|2026-12"]);
     for (const r of requests) {
       expect(r.body).toMatch(/<TALLYREQUEST>Export/);
-      expect(r.body).not.toMatch(/Import|ACTION=/);
+      expect(r.body).not.toMatch(/Import|ACTION=|<FUNCTION|ISMODIFY="Yes"/);
       expect(r.body).toContain("<SVCURRENTCOMPANY>Pat Michaels Developers LLP &amp; Co</SVCURRENTCOMPANY>");
+      expect(r.batch).toBe("payroll");
+      expect(r.timeoutSec).toBeGreaterThan(0);
+      expect(reportOfRequest(r.id)).toBe("payroll");
     }
+    expect(requests[1]!.label).toBe("Payroll vouchers, Oct 2026 – Dec 2026");
     expect(requests[1]!.body).toContain("<SVFROMDATE>20261001</SVFROMDATE>");
     expect(requests[1]!.body).toContain("<SVTODATE>20261231</SVTODATE>");
     expect(periodsOfRequest("vouchers|Payroll|2026-11|2027-01")).toEqual(["2026-11", "2026-12", "2027-01"]);
     expect(periodsOfRequest("payheads")).toBeNull();
+    expect(reportOfRequest("something else")).toBeNull();
   });
 });

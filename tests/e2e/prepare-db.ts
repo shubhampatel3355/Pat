@@ -36,7 +36,9 @@ async function main() {
     // Finance starts on the app's own figures: TallyPrime's books only arrive in tally-finance.spec.ts.
     await prisma.$executeRaw`DELETE FROM tally_vouchers`;
     await prisma.$executeRaw`DELETE FROM tally_ledgers`;
-    await prisma.$executeRaw`DELETE FROM settings WHERE key = 'tally.books'`;
+    // Nothing has been read from the Tally PC yet: every report is due, and Settings waits for the PC.
+    await prisma.$executeRaw`DELETE FROM tally_sync_reports`;
+    await prisma.$executeRaw`DELETE FROM settings WHERE key IN ('tally.books', 'tally.agent', 'tally.payheads')`;
     // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;

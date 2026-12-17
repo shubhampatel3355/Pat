@@ -9,6 +9,7 @@ import { formatCompactINR, paiseToInput, parseRupeesToPaise } from "@/lib/money"
 import { dependentsOf, requirementsOf } from "@/lib/permissions";
 import { saveTargetsAction, setPermissionAction } from "@/server/actions/settings";
 import type { AuditRowDto, InfoRow, IntegrationCard, RolesMatrix, TargetsView } from "@/server/services/settings";
+import type { TallyStatusDto } from "@/server/services/tally-status";
 import { RupeeInput } from "../ui/amount-input";
 import { Avatar, EmptyState, StatusPill, Toggle } from "../ui/bits";
 import { Button } from "../ui/button";
@@ -17,6 +18,7 @@ import { LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Page, PageHeader } from "../ui/page";
 import { useAction } from "../ui/toast";
+import { TallySyncPanel } from "./tally-sync-panel";
 
 export type SettingsTab = "general" | "roles" | "integrations" | "audit";
 
@@ -268,10 +270,17 @@ export function RolesTab({ matrix, canEdit }: { matrix: RolesMatrix; canEdit: bo
   );
 }
 
-export function IntegrationsTab({ cards }: { cards: IntegrationCard[] }) {
+export function IntegrationsTab({ cards, tally }: { cards: IntegrationCard[]; tally: TallyStatusDto | "unavailable" | null }) {
   return (
     <>
       <p className="m-0 text-xs text-muted">Integrations are switched on in the server configuration and take effect after a redeploy.</p>
+      {tally === "unavailable" ? (
+        <p role="alert" className="m-0 rounded-row bg-card px-4 py-3 text-xs text-danger">
+          The TallyPrime sync status couldn&apos;t be read just now. Reload the page to try again.
+        </p>
+      ) : (
+        tally && <TallySyncPanel status={tally} />
+      )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2">
         {cards.map((c) => (
           <section key={c.name} aria-label={c.name} className="flex flex-col gap-3 rounded-[20px] bg-card p-4 shadow-raised">

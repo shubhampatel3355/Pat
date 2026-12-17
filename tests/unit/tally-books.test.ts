@@ -145,29 +145,27 @@ describe("what the Tally PC is asked for, for the books", () => {
     });
   });
 
-  it("is this financial year's Day Book month by month (last year's too when asked), groups and ledgers", async () => {
-    const { bookMonths, isBooksRequest, monthOfDayBook, tallyRequests } = await import("@/server/tally/requests");
-    expect(bookMonths("2026-12-16", false)).toEqual(["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
-    expect(bookMonths("2026-04-02", true)).toHaveLength(13);
-    expect(bookMonths("2027-03-31", false)).toHaveLength(12);
-
-    const requests = tallyRequests("2026-12-16", { previousYear: false });
-    const books = requests.filter((r) => isBooksRequest(r.id));
-    expect(books.map((r) => r.id).slice(0, 3)).toEqual(["groups", "ledgers", "daybook|2026-04"]);
-    expect(books).toHaveLength(11);
-    for (const r of books) {
+  it("is the group and ledger lists together, and the Day Book a month at a time", async () => {
+    const { monthOfDayBook, reportOfRequest, requestsFor } = await import("@/server/tally/requests");
+    const masters = requestsFor("masters", "2026-12-16");
+    expect(masters.map((r) => r.id)).toEqual(["groups", "ledgers"]);
+    expect(masters.every((r) => r.batch === "masters" && reportOfRequest(r.id) === "masters")).toBe(true);
+    const december = requestsFor("daybook|2026-12", "2026-12-16");
+    expect(december).toHaveLength(1);
+    expect(december[0]).toMatchObject({ id: "daybook|2026-12", batch: "daybook|2026-12", label: "Day Book, Dec 2026" });
+    for (const r of [...masters, ...december]) {
       expect(r.body).toMatch(/<TALLYREQUEST>Export/);
-      expect(r.body).not.toMatch(/Import|ACTION=/);
+      expect(r.body).not.toMatch(/Import|ACTION=|<FUNCTION|ISMODIFY="Yes"/);
       expect(r.body).toContain("<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>");
+      expect(r.timeoutSec).toBeGreaterThan(0);
     }
-    const ledgers = books.find((r) => r.id === "ledgers")!.body;
-    expect(ledgers).toContain("<SVFROMDATE>20260401</SVFROMDATE><SVTODATE>20261216</SVTODATE>");
-    const december = books.find((r) => r.id === "daybook|2026-12")!.body;
-    expect(december).toContain("<REPORTNAME>Day Book</REPORTNAME>");
-    expect(december).toContain("<SVFROMDATE>20261201</SVFROMDATE>");
-    expect(december).toContain("<SVTODATE>20261231</SVTODATE>");
+    expect(masters[1]!.body).toContain("<SVFROMDATE>20260401</SVFROMDATE><SVTODATE>20261216</SVTODATE>");
+    expect(december[0]!.body).toContain("<REPORTNAME>Day Book</REPORTNAME>");
+    expect(december[0]!.body).toContain("<SVFROMDATE>20261201</SVFROMDATE>");
+    expect(december[0]!.body).toContain("<SVTODATE>20261231</SVTODATE>");
     expect(monthOfDayBook("daybook|2026-12")).toBe("2026-12");
     expect(monthOfDayBook("vouchers|Payroll|2026-10|2026-12")).toBeNull();
-    expect(tallyRequests("2026-12-16", { previousYear: true }).filter((r) => isBooksRequest(r.id))).toHaveLength(23);
+    expect(reportOfRequest("daybook|2026-12")).toBe("daybook|2026-12");
+    expect(requestsFor("daybook|nonsense", "2026-12-16")).toEqual([]);
   });
 });

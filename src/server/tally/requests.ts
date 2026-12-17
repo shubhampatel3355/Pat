@@ -1,7 +1,8 @@
 import "server-only";
-import { financialYear, fyMonths, fyOfIso, isoDateIST } from "@/lib/dates";
-import { monthEnd } from "@/lib/payroll";
+import { fyOfIso, isoDateIST } from "@/lib/dates";
+import { monthEnd, shortMonthLabel } from "@/lib/payroll";
 import { env } from "../env";
+import { MASTERS_KEY, monthOfKey, PAYROLL_KEY } from "./schedule";
 
 /**
  * What the sync program on the Tally PC asks TallyPrime for. The requests live here, not in the program, so they can
@@ -20,6 +21,16 @@ export interface TallyRequest {
   /** Payroll: "payheads", "vouchers|<voucher type>|<first month>|<last month>". Finance: "groups", "ledgers", "daybook|<month>". */
   id: string;
   body: string;
+}
+
+/** A request as the sync program gets it (programs before version 2 read only `id` and `body`). */
+export interface PlannedRequest extends TallyRequest {
+  /** The report it belongs to ("payroll", "masters", "daybook|2026-04"): its replies are uploaded together, at once. */
+  batch: string;
+  /** What the program's progress lines call it. */
+  label: string;
+  /** How long TallyPrime may take to answer, in seconds. */
+  timeoutSec: number;
 }
 
 /** Months the sync reads: this month and the two before, as salaries are usually entered after the month ends. */
@@ -123,39 +134,44 @@ ${company()}
 </ENVELOPE>`;
 }
 
-/**
- * The Day Book months a sync reads: this financial year so far (every time, as entries are often made or changed
- * later), and last year's twelve when asked (for the year-on-year comparisons; they change rarely).
- */
-export function bookMonths(today: string, previousYear: boolean): string[] {
-  const fy = fyOfIso(today);
-  const thisYear = fyMonths(fy).filter((m) => m <= today.slice(0, 7));
-  return previousYear ? [...fyMonths(financialYear(fy.startYear - 1)), ...thisYear] : thisYear;
-}
-
 /** The month a Day Book request covered, from its id; null for other requests. */
-export function monthOfDayBook(id: string): string | null {
-  return /^daybook\|(\d{4}-\d{2})$/.exec(id)?.[1] ?? null;
+export const monthOfDayBook = monthOfKey;
+
+/** The report a request belongs to: "payroll" (pay heads and payroll vouchers), "masters" (groups and ledgers) or a Day Book month. */
+export function reportOfRequest(id: string): string | null {
+  if (id === "payheads" || periodsOfRequest(id)) return PAYROLL_KEY;
+  if (id === "groups" || id === "ledgers") return MASTERS_KEY;
+  return monthOfKey(id) ? id : null;
 }
 
-export const isBooksRequest = (id: string) => id === "groups" || id === "ledgers" || monthOfDayBook(id) !== null;
-
-/** What to ask TallyPrime for: the payroll, and with `books` the books for the Finance page. */
-export function tallyRequests(today = isoDateIST(), books: { previousYear: boolean } | null = null): TallyRequest[] {
-  const periods = syncPeriods(today);
-  const first = periods[0]!;
-  const last = periods[periods.length - 1]!;
-  return [
-    { id: "payheads", body: payHeadsRequest() },
-    ...voucherTypes().map((type) => ({ id: `vouchers|${type}|${first}|${last}`, body: vouchersRequest(type, `${first}-01`, monthEnd(last)) })),
-    ...(books
-      ? [
-          { id: "groups", body: groupsRequest() },
-          { id: "ledgers", body: ledgersRequest(today) },
-          ...bookMonths(today, books.previousYear).map((m) => ({ id: `daybook|${m}`, body: dayBookRequest(m) })),
-        ]
-      : []),
-  ];
+/** What TallyPrime is asked for to read a report ("payroll", "masters" or "daybook|<month>"). */
+export function requestsFor(report: string, today = isoDateIST()): PlannedRequest[] {
+  if (report === PAYROLL_KEY) {
+    const periods = syncPeriods(today);
+    const first = periods[0]!;
+    const last = periods[periods.length - 1]!;
+    const span = `${shortMonthLabel(first)} – ${shortMonthLabel(last)}`;
+    return [
+      { id: "payheads", body: payHeadsRequest(), batch: report, label: "Pay heads", timeoutSec: 120 },
+      ...voucherTypes().map((type) => ({
+        id: `vouchers|${type}|${first}|${last}`,
+        body: vouchersRequest(type, `${first}-01`, monthEnd(last)),
+        batch: report,
+        label: `${type} vouchers, ${span}`,
+        timeoutSec: 300,
+      })),
+    ];
+  }
+  if (report === MASTERS_KEY) {
+    return [
+      { id: "groups", body: groupsRequest(), batch: report, label: "Groups", timeoutSec: 120 },
+      { id: "ledgers", body: ledgersRequest(today), batch: report, label: "Ledgers and balances", timeoutSec: 300 },
+    ];
+  }
+  const month = monthOfKey(report);
+  if (!month) return [];
+  // A busy month's Day Book is the slowest thing TallyPrime is asked for.
+  return [{ id: report, body: dayBookRequest(month), batch: report, label: `Day Book, ${shortMonthLabel(month)}`, timeoutSec: 600 }];
 }
 
 /** The months a vouchers request covered, from its id; null for other requests. */

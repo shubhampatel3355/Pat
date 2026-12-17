@@ -5,17 +5,28 @@ import { isoDateIST } from "@/lib/dates";
 import { env } from "@/server/env";
 import { rateLimit } from "@/server/rate-limit";
 import { bearerToken, metaFromHeaders } from "@/server/request";
-import { booksNeedPreviousYear } from "@/server/services/finance-tally";
-import { tallyRequests } from "@/server/tally/requests";
+import { requestsFor } from "@/server/tally/requests";
+import { dueReports, HISTORY_PER_RUN, HISTORY_PER_RUN_V1 } from "@/server/tally/schedule";
+import { noteAgent, reportStates } from "@/server/tally/state";
 import { ingestTallySync } from "@/server/tally/sync";
 
 /**
  * The sync program on the Tally PC (scripts/tally-sync.ps1):
- *  GET  → the export requests to put to TallyPrime;
- *  POST → TallyPrime's replies, which become each month's payslips and the books on the Finance page. The program
- *         gzips them (a year of Day Book XML is large); a plain JSON body is read too.
+ *  GET  → the export requests to put to TallyPrime: only the reports that are due (src/server/tally/schedule.ts);
+ *  POST → TallyPrime's replies, which become each month's payslips and the books on the Finance page. Version 2 of
+ *         the program uploads each report as soon as Tally has answered; older versions upload the whole run at the
+ *         end. Gzipped (a busy month's Day Book is large); a plain JSON body is read too.
  * Signed in with TALLY_SYNC_TOKEN; without it set, this doesn't exist.
  */
+
+/** How long a run may keep asking TallyPrime before leaving the rest for the next one (every 30 minutes). */
+const RUN_BUDGET_SEC = 25 * 60;
+/** A pause between requests to TallyPrime, which serves them from the same thread as the person using it. */
+const PAUSE_MS = 500;
+
+/** The program's version ("2.0") from its header; older versions send none. */
+const agentVersion = (req: Request) => req.headers.get("x-tally-agent")?.trim().slice(0, 40) || null;
+const isV2 = (version: string | null | undefined) => Number(version?.split(".")[0]) >= 2;
 
 /** What may arrive over the wire, and what that may come to once unzipped. */
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -41,16 +52,24 @@ async function refuse(req: Request): Promise<Response | null> {
 export async function GET(req: Request) {
   const refused = await refuse(req);
   if (refused) return refused;
+  const version = agentVersion(req);
   const today = isoDateIST();
-  return json({ requests: tallyRequests(today, { previousYear: await booksNeedPreviousYear(today) }) });
+  const now = new Date();
+  const due = dueReports(await reportStates(), today, now, isV2(version) ? HISTORY_PER_RUN : HISTORY_PER_RUN_V1);
+  const requests = due.flatMap((d) => requestsFor(d.key, today));
+  const host = req.headers.get("x-tally-host")?.trim().slice(0, 200) || undefined;
+  await noteAgent({ lastSeenAt: now.toISOString(), planAt: now.toISOString(), planned: due.length, ...(version ? { version } : {}), host });
+  return json({
+    requests,
+    budgetSec: RUN_BUDGET_SEC,
+    pauseMs: PAUSE_MS,
+    message: due.length ? `${due.length} report${due.length === 1 ? "" : "s"} due (${requests.length} request${requests.length === 1 ? "" : "s"} to TallyPrime)` : "Nothing is due",
+  });
 }
 
 const bodySchema = z.object({
   agent: z.object({ version: z.string().max(40).optional(), host: z.string().max(200).optional() }).optional(),
-  results: z
-    .array(z.object({ id: z.string().max(300), ok: z.boolean(), xml: z.string().optional(), error: z.string().max(2000).optional() }))
-    .min(1)
-    .max(60),
+  results: z.array(z.object({ id: z.string().max(300), ok: z.boolean(), xml: z.string().optional(), error: z.string().max(2000).optional() })).max(60),
 });
 
 export async function POST(req: Request) {
@@ -74,6 +93,8 @@ export async function POST(req: Request) {
   } catch {
     return json({ ok: false, message: "The sync program sent something the app doesn't understand; update it from the repository" }, 400);
   }
-  const summary = await ingestTallySync(body.results, body.agent ?? {});
-  return json(summary, summary.ok ? 200 : 422);
+  const agent = { ...body.agent, version: agentVersion(req) ?? body.agent?.version };
+  const summary = await ingestTallySync(body.results, agent);
+  // Version 2 reads how each report went from the reply; older versions take any refusal as the whole run failing.
+  return json(summary, summary.ok || isV2(agent.version) ? 200 : 422);
 }

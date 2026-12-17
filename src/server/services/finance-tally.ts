@@ -22,11 +22,14 @@ export const TALLY_BOOKS_SETTING = "tally.books";
 export interface TallyBooksState {
   /** The latest time the Tally PC sent the books, successful or not. */
   attempt: { at: string; ok: boolean; message: string } | null;
-  /** The latest sync that stored the books. */
+  /**
+   * Set once the ledgers and every month of this financial year are in (then the Finance page shows Tally's books);
+   * `at` is the latest upload that stored any of them.
+   */
   success: { at: string; months: string[]; vouchers: number; ledgers: number; warnings: string[] } | null;
-  /** Last financial year's months are read once a day: when they last were. */
+  /** Kept from before each report was tracked on its own (tally_sync_reports): no longer written. */
   previousYear: { fy: string; at: string } | null;
-  /** A fingerprint of each month's vouchers as stored, so a month that hasn't changed isn't rewritten. */
+  /** Each month's fingerprint from then, so a month stored then isn't rewritten for nothing (no longer written). */
   hashes: Record<string, string>;
 }
 
@@ -40,13 +43,6 @@ export async function tallyBooksState(): Promise<TallyBooksState> {
 export async function financeFromTally(): Promise<boolean> {
   if (!env().TALLY_SYNC_TOKEN) return false;
   return Boolean((await tallyBooksState()).success);
-}
-
-/** Whether this sync should also read last year's months (once a day, and whenever the year has turned). */
-export async function booksNeedPreviousYear(today: string): Promise<boolean> {
-  const prev = (await tallyBooksState()).previousYear;
-  const fy = financialYear(fyOfIso(today).startYear - 1).key;
-  return !prev || prev.fy !== fy || Date.now() - Date.parse(prev.at) > 24 * 3600 * 1000;
 }
 
 // ── Figures ───────────────────────────────────────────────────────────────────

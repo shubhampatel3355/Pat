@@ -159,7 +159,7 @@ export function integrationCards(): IntegrationCard[] {
       description: "Payslips, and the books behind the Finance page, copied from TallyPrime by a sync program on the Tally PC.",
       status: e.TALLY_SYNC_TOKEN ? "Connected" : "Off",
       detail: e.TALLY_SYNC_TOKEN
-        ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status on the Payroll and Finance pages`
+        ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status above`
         : "Set TALLY_SYNC_TOKEN to take payslips and the books from TallyPrime",
     },
   ];

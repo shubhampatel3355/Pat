@@ -404,15 +404,30 @@ If the accounts and payroll are kept in TallyPrime, the app can read them from t
 
 How it works:
 - A small PowerShell program, [scripts/tally-sync.ps1](../scripts/tally-sync.ps1), runs every 30 minutes on the Windows
-  PC where TallyPrime is open.
-- It asks TallyPrime for the last three months of payroll vouchers and the pay head list, and for the books: the group
-  and ledger lists (with today's balances) and the Day Book, month by month, for this financial year. Last year's Day
-  Book is read once a day, for the year-on-year comparisons.
-- It posts Tally's replies to the app over HTTPS, gzipped. The PC only makes outgoing connections, and the program
-  refuses anything that isn't a read from Tally.
+  PC where TallyPrime is open. Each run asks the app which reports are due, asks TallyPrime for them, and uploads each
+  report over HTTPS, gzipped, as soon as Tally has answered it.
+- The app keeps track of every report in the database (`tally_sync_reports`), so a run that stops part-way (the PC shut
+  down, TallyPrime closed, the run's time up) keeps what it finished, and the next run carries on from there.
+- Each kind of report has its own schedule:
+
+  | Report | Read |
+  | --- | --- |
+  | Payroll vouchers (last three months) and the pay head list | Every 30 minutes |
+  | This month's Day Book | Every 30 minutes |
+  | Last month's Day Book | Daily |
+  | Group and ledger lists (with today's balances) | Daily, and soon after a voucher names a new ledger |
+  | Earlier months, back to April of last financial year | Once to start with (newest first, up to 12 months a run), then checked weekly |
+
+- A month is replaced as a whole when what Tally sends has changed, so edits, cancellations and deletions in Tally come
+  across, including in earlier months at their weekly check. Reading a month twice stores it once.
+- A report that fails is asked for again after a pause that grows from 15 minutes to 6 hours. A closed TallyPrime doesn't
+  count as a failure: everything stays due for the next run.
+- A run starts new reports for up to 25 minutes; whatever is left waits for the next run.
+- The PC only makes outgoing connections, and the program refuses anything that isn't a read from Tally.
 - Employer contributions (employer PF, admin charges, gratuity) are left out of payslips, as in Tally.
-- The Finance page switches to Tally's books after the first sync that reads them. Until then it shows the app's own
-  figures.
+- The Finance page switches to Tally's books once the ledgers and every month of this financial year are in (usually
+  the first run). Until then it shows the app's own figures. Last year's months follow, for the year-on-year
+  comparisons; a note under the figures says so until they're all in.
 
 What each Finance figure is, from Tally's groups:
 
@@ -438,23 +453,49 @@ Sub-groups count as the group they sit under, and renamed predefined groups are 
    - Only if salaries use voucher types other than `Payroll`, set `TALLY_PAYROLL_VOUCHER_TYPES` (comma-separated).
    - Redeploy.
 
-   From then on, payslips come from Tally and the app no longer calculates them from CTCs. The Finance page follows after
-   the first sync.
-3. **On the Tally PC:** copy `tally-sync.ps1` into a folder of its own, e.g. `C:\PatMichaelsOS`. Open PowerShell
+   From then on, payslips come from Tally and the app no longer calculates them from CTCs. The Finance page follows once
+   this year's books are in.
+3. **On the Tally PC** (Windows 10 or 11; the built-in Windows PowerShell 5.1 is enough): copy `tally-sync.ps1` into a
+   folder of its own, e.g. `C:\PatMichaelsOS`. Signed in as the Windows user who keeps TallyPrime open, open PowerShell
    there and run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\tally-sync.ps1 -Setup
    ```
 
-   - It asks for the app address and the token. Paste the token from Coolify; nothing shows as you paste.
-   - It checks TallyPrime, syncs once and schedules itself every 30 minutes while that Windows user is signed in.
-   - The token is stored encrypted for that Windows user only.
-   - Activity goes to `tally-sync.log` in the same folder.
+   - It asks for the app address (it must start with `https://`), TallyPrime's address (`http://localhost:9000`, or a
+     PC on the office network) and the token. Paste the token from Coolify; nothing shows as you paste.
+   - It schedules itself first: every 30 minutes while that Windows user is signed in, never two runs at once, and up
+     to 2 hours for a run before Windows stops it. Then it runs the first sync, showing each report as it goes. If the
+     first sync fails (TallyPrime closed, no internet), the schedule tries again.
+   - The first sync copies the history a month at a time and can take a while on a large company. TallyPrime can pause
+     for a moment while it prepares a large month, so a quiet time of day suits it best. The window can be closed at any
+     point; the next scheduled run carries on from where it stopped.
+   - The token is stored encrypted for that Windows user only. Run `-Setup` as that user.
+   - Activity goes to `tally-sync.log` in the same folder (the previous log is kept as `tally-sync.log.1`). It lists
+     each report, its size, how long it took and the app's reply, never the token, salaries or amounts.
+   - To see the schedule, the last run and the end of the log: run it with `-Status`.
+   - To sync at once, with progress: run it without options.
    - To stop syncing: run it with `-Uninstall`.
-4. **In the app, Finance page:** after the first sync, the page says "From TallyPrime · synced …" and shows Tally's
-   figures. Any notes from the sync are listed under it, for example a ledger the app couldn't class.
-5. **In the app, Payroll page:**
+
+   **Updating the program** (for example from version 1.1, whose runs were stopped after 10 minutes): copy the new
+   `tally-sync.ps1` over the old one and run `-Setup` again. Press Enter at each question to keep the saved address and
+   token. This updates the scheduled task too. Settings → Integrations says when the PC still runs an older version.
+   The app and the PC can be updated in either order: version 1.1 keeps working with the new app (it copies the history
+   more slowly), and version 2 works with the app as it was before.
+4. **In the app, Settings → Integrations:** the **TallyPrime sync** panel shows how the sync is going:
+   - whether the Tally PC is in touch (**Connected**, **TallyPrime not answering**, or **No contact** for over an hour,
+     when the PC is off or its Windows user isn't signed in), with the PC's name and the program's version;
+   - when the payroll and the accounts were last synced, and how fresh each kind of report is;
+   - how far the history has been copied (months done of the total), and reports up to date, due and failed;
+   - each failed report with its error, and the last error.
+
+   **Sync now** has the payroll, the ledgers, this month and last month read at the PC's next run. **Retry failed** has
+   the failed reports read again at the next run, without waiting out their pause. The app can't reach the PC (nothing
+   on it listens), so both take effect within 30 minutes.
+5. **In the app, Finance page:** once this year's books are in, the page says "From TallyPrime · synced …" and shows
+   Tally's figures. Any notes from the sync are listed under it, for example a ledger the app couldn't class.
+6. **In the app, Payroll page:**
    - The **TallyPrime payroll** panel shows the last sync.
    - Employees whose name in Tally matches someone on payroll are linked automatically. Link anyone else from the
      list; until they're linked, their payslip isn't made.
@@ -462,8 +503,12 @@ Sub-groups count as the group they sit under, and renamed predefined groups are 
    - While a run is in review, each sync brings across any change made in Tally. Holds and notes are kept.
    - **Refresh from TallyPrime** does the same at once.
 
-If something's wrong, the panel says what:
+If something's wrong, the panels say what (and `tally-sync.log` on the PC has the detail):
 - "TallyPrime wasn't answering": Tally is closed, the company isn't loaded, or step 1 isn't set.
+- "No contact": the PC is off or asleep, its Windows user isn't signed in, or the scheduled task is missing. Run
+  `-Status` on the PC.
+- "took longer than … seconds": TallyPrime was busy with a large month. It is asked for again later; if it keeps
+  happening, run the sync outside office hours once (without options) to finish the history.
 - "refused the Payroll vouchers": the voucher type name differs (see `TALLY_PAYROLL_VOUCHER_TYPES`).
 - "No ledger is under Sales Accounts or Direct Incomes": income is booked under a group the app doesn't recognise as
   revenue. Move those ledgers under Sales Accounts or Direct Incomes in Tally (or a group beneath them).

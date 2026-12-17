@@ -50,6 +50,7 @@ export const ICONS = {
   download: "M12 4v12M7 11l5 5 5-5M5 20h14",
   close: "M6 6l12 12M18 6 6 18",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  sync: "M20 11A8 8 0 0 0 5.7 6.3L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.7L20 16M20 20v-4h-4",
 } as const;
 
 export type IconName = keyof typeof ICONS;

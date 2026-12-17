@@ -4,10 +4,13 @@ import { longMonthLabel } from "@/lib/payroll";
 import { writeAudit } from "../audit";
 import { db, type Tx } from "../db";
 import { logger } from "../logger";
+import { tallyBooksState } from "../services/finance-tally";
 import { generatePayslips, TALLY_SYNC_SETTING, tallySyncState, type TallySyncState } from "../services/payroll";
-import { ingestBooks, type BooksSummary } from "./books-sync";
-import { buildPayslips, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, TALLY_OFFLINE, tallyError, type PayHead, type Voucher } from "./parse";
-import { isBooksRequest, periodsOfRequest, type TallyResult } from "./requests";
+import { ingestMasters, ingestMonth, OFFLINE, updateBooksSummary, type BooksSummary, type ReportOutcome } from "./books-sync";
+import { buildPayslips, errorText, normaliseName, outline, parsePayHeads, parseVouchers, parseXml, TALLY_OFFLINE, tallyError, type PayHead, type Voucher } from "./parse";
+import { periodsOfRequest, reportOfRequest, type TallyResult } from "./requests";
+import { MASTERS_KEY, monthOfKey, PAYROLL_KEY } from "./schedule";
+import { noteAgent, recordOutcome, savePayHeads, storedPayHeads } from "./state";
 
 export type { TallyResult } from "./requests";
 
@@ -22,6 +25,8 @@ export interface TallySyncSummary {
   layout?: string[];
   /** The books for the Finance page, when the sync included them. */
   books?: BooksSummary;
+  /** How each report in the upload went ("payroll", "masters", "daybook|2026-04"), for the sync program's log. */
+  reports?: { key: string; ok: boolean; message: string; offline?: boolean }[];
 }
 
 function failure(message: string, layout?: string[]): TallySyncSummary {
@@ -29,16 +34,42 @@ function failure(message: string, layout?: string[]): TallySyncSummary {
 }
 
 /**
- * Everything one sync sent: the payroll (payslips) and the books (the Finance page), each read on its own, so that one
- * failing doesn't hold the other back.
+ * What the sync program uploaded: a single report (version 2 uploads each as soon as TallyPrime has answered) or a
+ * whole run (older versions). Each report is read and stored on its own — the payroll, the group and ledger lists,
+ * each month of the Day Book — so one failing holds none of the others back, and each records how it went.
  */
 export async function ingestTallySync(results: TallyResult[], agent: { version?: string; host?: string }): Promise<TallySyncSummary> {
-  const bookResults = results.filter((r) => isBooksRequest(r.id));
-  const payrollResults = results.filter((r) => !isBooksRequest(r.id));
-  const payroll = payrollResults.length ? await ingestPayroll(payrollResults, agent) : null;
-  const books = bookResults.length ? await ingestBooks(bookResults, payHeadsOf(results).heads) : null;
-  if (!books) return payroll ?? failure("The sync had nothing the app knows how to read");
-  if (!payroll) return { ok: books.ok, message: books.message, warnings: books.warnings, layout: books.layout, books };
+  const at = new Date().toISOString();
+  const offline = results.some((r) => !r.ok && TALLY_OFFLINE.test(r.error ?? ""));
+  await noteAgent({ lastSeenAt: at, version: agent.version, host: agent.host, ...(results.some((r) => r.ok) ? { tallyAnsweredAt: at } : {}), ...(offline ? { tallyOfflineAt: at } : {}) });
+  if (!results.length) return { ok: true, message: "Nothing was due", reports: [] };
+
+  const byReport = new Map<string, TallyResult[]>();
+  for (const r of results) {
+    const key = reportOfRequest(r.id);
+    if (key) byReport.set(key, [...(byReport.get(key) ?? []), r]);
+  }
+  if (!byReport.size) return failure("The sync had nothing the app knows how to read");
+
+  const reports: NonNullable<TallySyncSummary["reports"]> = [];
+  // The payroll first: the pay head list it brings helps class the ledgers.
+  const payrollResults = byReport.get(PAYROLL_KEY);
+  const payroll = payrollResults ? await ingestPayroll(payrollResults, agent) : null;
+  if (payroll) reports.push({ key: PAYROLL_KEY, ok: payroll.ok, message: payroll.message, ...(offlineIn(payrollResults!) ? { offline: true } : {}) });
+
+  const outcomes: ReportOutcome[] = [];
+  const mastersResults = byReport.get(MASTERS_KEY);
+  if (mastersResults) outcomes.push(await ingestMasters(mastersResults, payHeadsOf(results).heads ?? (await storedPayHeads())));
+  const months = [...byReport.keys()].filter((k) => monthOfKey(k)).sort();
+  if (months.length) {
+    const legacy = (await tallyBooksState()).hashes;
+    for (const key of months) outcomes.push(await ingestMonth(byReport.get(key)![0]!, legacy[monthOfKey(key)!]));
+  }
+  const books = outcomes.length ? await updateBooksSummary(outcomes) : null;
+  reports.push(...outcomes.map((o) => ({ key: o.key, ok: o.ok, message: o.message, ...(o.offline ? { offline: true } : {}) })));
+
+  if (!books) return { ...payroll!, reports };
+  if (!payroll) return { ok: books.ok, message: books.message, warnings: books.warnings, layout: books.layout, books, reports };
   return {
     ...payroll,
     ok: payroll.ok && books.ok,
@@ -47,8 +78,11 @@ export async function ingestTallySync(results: TallyResult[], agent: { version?:
     warnings: [...(payroll.warnings ?? []), ...(books.warnings ?? []).map((w) => `Books: ${w}`)],
     layout: payroll.layout ?? books.layout,
     books,
+    reports,
   };
 }
+
+const offlineIn = (results: TallyResult[]) => results.some((r) => !r.ok && TALLY_OFFLINE.test(r.error ?? ""));
 
 /** Tally's pay heads (which ledgers are earnings, deductions or employer costs), if the sync could read them. */
 function payHeadsOf(results: TallyResult[]): { heads: Map<string, PayHead> | null; warning?: string } {
@@ -70,14 +104,25 @@ function payHeadsOf(results: TallyResult[]): { heads: Map<string, PayHead> | nul
  * name, and refreshes the payroll run that's open for review. Months that synced replace what was kept for them.
  */
 async function ingestPayroll(results: TallyResult[], agent: { version?: string; host?: string }): Promise<TallySyncSummary> {
-  const summary = await read(results).catch((err: unknown) => failure(`The app couldn't read TallyPrime's reply: ${(err as Error).message}`));
-  if (!summary.ok || !("drafts" in summary)) {
+  const failed = async (summary: TallySyncSummary) => {
     await saveState({ attempt: { at: new Date().toISOString(), ok: false, message: summary.message } });
-    logger.warn({ agent, message: summary.message, layout: (summary as TallySyncSummary).layout }, "tally sync failed");
+    // A closed TallyPrime isn't the payroll's fault: it stays due without backing off.
+    if (!offlineIn(results)) await recordOutcome(PAYROLL_KEY, { ok: false, error: summary.message });
+    logger.warn({ agent, message: summary.message, layout: summary.layout }, "tally sync failed");
     return summary;
-  }
+  };
+  const summary = await read(results).catch((err: unknown) => failure(`The app couldn't read TallyPrime's reply: ${errorText(err)}`));
+  if (!summary.ok || !("drafts" in summary)) return failed(summary);
   const { drafts, periods, requested, warnings } = summary;
-  const result = await db.$transaction(async (tx) => store(tx, drafts, periods));
+  let result: Awaited<ReturnType<typeof store>>;
+  try {
+    const { heads } = payHeadsOf(results);
+    if (heads) await savePayHeads(heads);
+    result = await db.$transaction(async (tx) => store(tx, drafts, periods), { timeout: 60_000, maxWait: 30_000 });
+  } catch (err) {
+    // Recorded rather than thrown: the payroll comes first in a run, and mustn't hold the books back.
+    return failed(failure(`The app couldn't store TallyPrime's payroll: ${errorText(err)}`));
+  }
   const message = !drafts.length
     ? `TallyPrime has no payroll for ${requested.map(longMonthLabel).join(", ")} yet`
     : `Read ${drafts.length} payslip${drafts.length === 1 ? "" : "s"} for ${periods.map(longMonthLabel).join(", ")}` +
@@ -85,6 +130,7 @@ async function ingestPayroll(results: TallyResult[], agent: { version?: string; 
     (result.refreshed ? ` · ${longMonthLabel(result.refreshed)} run updated` : "");
   const now = new Date().toISOString();
   await saveState({ attempt: { at: now, ok: true, message }, success: { at: now, periods, payslips: drafts.length, warnings } });
+  await recordOutcome(PAYROLL_KEY, { ok: true, records: drafts.length, warnings });
   logger.info({ agent, periods, payslips: drafts.length, unlinked: result.unlinked.length }, "tally sync");
   return { ok: true, message, periods, payslips: drafts.length, unlinked: result.unlinked, warnings };
 }
@@ -92,6 +138,8 @@ async function ingestPayroll(results: TallyResult[], agent: { version?: string; 
 type Read = TallySyncSummary | { ok: true; message: string; drafts: ReturnType<typeof buildPayslips>["payslips"]; periods: string[]; requested: string[]; warnings: string[] };
 
 async function read(results: TallyResult[]): Promise<Read> {
+  // The sync program stops asking at the first request TallyPrime doesn't answer, so the rest may be missing.
+  if (offlineIn(results)) return failure(OFFLINE);
   const voucherResults = results.filter((r) => periodsOfRequest(r.id));
   if (!voucherResults.length) return failure("TallyPrime's payroll vouchers weren't in the sync");
   const warnings: string[] = [];
@@ -107,7 +155,7 @@ async function read(results: TallyResult[]): Promise<Read> {
     const type = r.id.split("|")[1]!;
     if (!r.ok || !r.xml) {
       const reason = r.error ?? "no reply";
-      return failure(TALLY_OFFLINE.test(reason) ? "TallyPrime wasn't answering on the Tally PC (is it open, with the company loaded and set to act as a server?)" : `TallyPrime didn't send the ${type} vouchers: ${reason}`);
+      return failure(TALLY_OFFLINE.test(reason) ? OFFLINE : `TallyPrime didn't send the ${type} vouchers: ${reason}`);
     }
     const root = parseXml(r.xml);
     const err = tallyError(root);
@@ -127,6 +175,8 @@ async function read(results: TallyResult[]): Promise<Read> {
 }
 
 async function store(tx: Tx, drafts: ReturnType<typeof buildPayslips>["payslips"], periods: string[]) {
+  // One payroll upload at a time: the same months sent twice at once mustn't both delete and re-add them.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('pm-tally-payroll'))`;
   const now = new Date();
   // Employees: one row per name Tally uses; link new ones to the single person on payroll with the same name.
   const names = [...new Set(drafts.map((d) => d.employee))];

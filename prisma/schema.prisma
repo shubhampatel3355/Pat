@@ -818,6 +818,32 @@ model TallyVoucherLine {
   @@map("tally_voucher_lines")
 }
 
+/// Where each TallyPrime report stands: the payroll, the group and ledger lists ("masters") and each month of the Day
+/// Book. The sync program is asked only for what's due; backfill progress and retries come from here.
+model TallySyncReport {
+  /// "payroll", "masters" or "daybook|2026-04".
+  key           String    @id
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz(3)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(3)
+  /// Why the last attempt failed; cleared when one succeeds.
+  lastError     String?   @map("last_error")
+  /// Failed attempts in a row, for backing off; a success resets it.
+  failures      Int       @default(0)
+  /// After failures in a row, not asked for again before this.
+  retryAt       DateTime? @map("retry_at") @db.Timestamptz(3)
+  /// Asked for from the app (Sync now, Retry): due at the program's next run, whatever the schedule.
+  requestedAt   DateTime? @map("requested_at") @db.Timestamptz(3)
+  /// Fingerprint of what is stored (a month's vouchers), so a month that hasn't changed isn't rewritten.
+  hash          String?
+  /// As last stored: vouchers in a month, payslips in the payroll, ledgers in the masters.
+  records       Int?
+  /// Notes from the last successful read (never amounts).
+  warnings      String[]  @default([])
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("tally_sync_reports")
+}
+
 // ───────────────────────────── Admin: vault ─────────────────────────────
 
 enum FolderKey {

@@ -93,6 +93,16 @@ export function tallyError(root: XNode): string | null {
 }
 
 /**
+ * An unexpected error in words that are safe to store, show and log on the Tally PC. The database's own messages can
+ * quote the rows they were given (names, amounts), so of those only the code is kept.
+ */
+export function errorText(err: unknown): string {
+  const e = (err ?? {}) as { name?: string; code?: string; message?: string };
+  if (/Prisma|DriverAdapter/.test(e.name ?? "")) return `database error${e.code ? ` ${e.code}` : ""}`;
+  return e.message || "unknown error";
+}
+
+/**
  * The reply's layout without any of its values (tag paths and how often each occurs), for working out a layout the
  * parser doesn't recognise without anyone having to share the payroll itself.
  */
