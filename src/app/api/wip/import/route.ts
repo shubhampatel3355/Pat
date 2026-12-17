@@ -1,3 +1,4 @@
+import { IMPORT_SERVER_PROBLEM } from "@/lib/wip-sheet";
 import { getApiUser } from "@/server/auth/session";
 import { logger } from "@/server/logger";
 import { can } from "@/server/policy";
@@ -40,6 +41,6 @@ export async function POST(req: Request) {
   } catch (err) {
     if (err instanceof ImportFileError) return Response.json({ error: err.message }, { status: 422 });
     logger.error({ err: (err as Error).message, mode }, "WIP import failed");
-    return Response.json({ error: "The import could not be completed. Nothing was added. Try again shortly." }, { status: 503 });
+    return Response.json({ error: IMPORT_SERVER_PROBLEM[mode] }, { status: 503 });
   }
 }

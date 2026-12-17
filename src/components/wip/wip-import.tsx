@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { WIP_REMARK } from "@/lib/constants";
 import { formatCompactINR, groupIndian } from "@/lib/money";
 import { fileExt, formatBytes } from "@/lib/upload-client";
-import { MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, WIP_COLUMNS, type WipImportReport } from "@/lib/wip-sheet";
+import { IMPORT_SERVER_PROBLEM, MAX_IMPORT_BYTES, MAX_IMPORT_ROWS, WIP_COLUMNS, type WipImportReport } from "@/lib/wip-sheet";
 import { Button } from "../ui/button";
 import { cn } from "../ui/cn";
 import { Icon } from "../ui/icon";
@@ -39,7 +39,8 @@ async function send(file: File, mode: "check" | "import"): Promise<{ report?: Wi
   try {
     const res = await fetch("/api/wip/import", { method: "POST", body, credentials: "same-origin" });
     const json = (await res.json().catch(() => null)) as { report?: WipImportReport; result?: ImportResult; error?: string } | null;
-    if (!res.ok || !json) return { error: json?.error ?? (mode === "check" ? "The file could not be checked. Try again shortly." : "The import could not be completed. Nothing was added.") };
+    // Problems with the file come back as JSON with their own message; anything else is the server's fault.
+    if (!res.ok || !json) return { error: json?.error ?? IMPORT_SERVER_PROBLEM[mode] };
     return json;
   } catch {
     return { error: "Network problem — please try again." };
@@ -85,7 +86,7 @@ export function WipImport({ open, onClose, onImported, mustIncludeMe }: { open: 
     setStep({ kind: "checking", file });
     const out = await send(file, "check");
     if (id !== attempt.current) return;
-    setStep(out.report ? { kind: "checked", file, report: out.report } : { kind: "failed", file, error: out.error ?? "The file could not be checked." });
+    setStep(out.report ? { kind: "checked", file, report: out.report } : { kind: "failed", file, error: out.error ?? IMPORT_SERVER_PROBLEM.check });
   };
 
   const runImport = async () => {
@@ -95,8 +96,8 @@ export function WipImport({ open, onClose, onImported, mustIncludeMe }: { open: 
     setStep({ kind: "importing", file, report });
     const out = await send(file, "import");
     if (!out.result) {
-      if (id === attempt.current) setStep({ kind: "failed", file, error: out.error ?? "The import could not be completed. Nothing was added." });
-      else show(out.error ?? "The import could not be completed.", "error");
+      if (id === attempt.current) setStep({ kind: "failed", file, error: out.error ?? IMPORT_SERVER_PROBLEM.import });
+      else show(out.error ?? IMPORT_SERVER_PROBLEM.import, "error");
       return;
     }
     const { imported, ids, report: after } = out.result;

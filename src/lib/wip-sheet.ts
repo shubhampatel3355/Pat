@@ -21,6 +21,14 @@ export interface SheetRow {
 export const MAX_IMPORT_ROWS = 1000;
 /** The largest file an import accepts (the browser checks too, before uploading). */
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+/**
+ * What the import says when the server failed rather than the file (the database can't be reached, say), so that
+ * nobody edits a good file. Every problem with the file itself has its own message.
+ */
+export const IMPORT_SERVER_PROBLEM = {
+  check: "The file could not be checked because of a problem on our side, not with your file. Try again shortly.",
+  import: "The import could not be completed because of a problem on our side, not with your file. Nothing was added. Try again shortly.",
+} as const;
 /** Tenant names in the template's example rows start with this; such rows are refused until deleted. */
 export const SAMPLE_PREFIX = "SAMPLE ROW";
 
