@@ -196,8 +196,8 @@ describe("WIP import check", () => {
   });
 
   it("needs the area for per sq ft and the seats for per seat", () => {
-    expect(messagesOf(sheet({ ...GOOD, "Area (sq ft)": null }))).toEqual(["Area (sq ft) is missing"]);
-    expect(messagesOf(sheet({ ...GOOD, "Pricing Basis": "Per seat" }))).toEqual(["Seats is missing"]);
+    expect(messagesOf(sheet({ ...GOOD, "Area (sq ft)": null }))).toEqual(["Area (sq ft) is missing: a Per sq ft row needs the area"]);
+    expect(messagesOf(sheet({ ...GOOD, "Pricing Basis": "Per seat" }))).toEqual(["Seats is missing: a Per seat row needs the number of seats"]);
     expect(messagesOf(sheet({ ...GOOD, "Area (sq ft)": "12.5" }))).toEqual(["Area (sq ft) must be a whole number above 0"]);
     expect(check(sheet({ ...GOOD, "Pricing Basis": "Lumpsum", "Area (sq ft)": null, "Rate (₹)": "5,00,000" })).leads[0]!.data).toMatchObject({ pricingBasis: "LUMPSUM", areaSqft: null, ratePaise: 5_00_000_00 });
   });

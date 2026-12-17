@@ -162,7 +162,7 @@ export function WipImport({ open, onClose, onImported, mustIncludeMe }: { open: 
           ))}
         </div>
         <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-xs leading-[18px] text-muted">
-          <li>Required: {REQUIRED.join(", ")}.</li>
+          <li>Required: {REQUIRED.join(", ")}. Per sq ft rows also need Area (sq ft), and Per seat rows need Seats.</li>
           <li>Brokers: names or work emails of active team members, separated by semicolons. A blank Primary Brokers cell means you; an outside broker can go in Secondary Brokers.</li>
           {mustIncludeMe && <li className="text-ink">You can import only rows you&apos;re a broker on: put yourself in Primary or Secondary Brokers, or leave Primary Brokers blank.</li>}
           <li>A row already in WIP (same tenant, building and location) is skipped, so importing a file twice adds nothing twice.</li>

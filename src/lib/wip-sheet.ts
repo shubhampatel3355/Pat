@@ -329,11 +329,11 @@ export function checkWipSheet(fileName: string, rows: SheetRow[], ctx: WipImport
     const area = sheetCount(cell("areaSqft"));
     const seats = sheetCount(cell("seats"));
     if (pricingBasis === "PER_SQFT") {
-      if (area === null) missingCell("areaSqft");
+      if (area === null) problems.push(`${HEADER.areaSqft} is missing: a Per sq ft row needs the area`);
       else if (area === "bad") problems.push(`${HEADER.areaSqft} must be a whole number above 0`);
     }
     if (pricingBasis === "PER_SEAT") {
-      if (seats === null) missingCell("seats");
+      if (seats === null) problems.push(`${HEADER.seats} is missing: a Per seat row needs the number of seats`);
       else if (seats === "bad") problems.push(`${HEADER.seats} must be a whole number above 0`);
     }
 
