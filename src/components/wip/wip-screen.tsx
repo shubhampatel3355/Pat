@@ -1,34 +1,26 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { WipRemark } from "@/generated/prisma/enums";
-import { CLOSED_REMARKS, tint, WIP_REMARK, WIP_REMARKS } from "@/lib/constants";
-import { formatDate } from "@/lib/dates";
-import { formatCompactINR } from "@/lib/money";
-import { areaLabel, rateLabel, rentLine } from "@/lib/wip";
+import { WIP_REMARKS } from "@/lib/constants";
+import { groupIndian } from "@/lib/money";
+import { savePref, WIP_VIEW_COOKIE } from "@/lib/prefs";
+import { wipMatches, type WipView } from "@/lib/wip";
 import { setRemarkAction } from "@/server/actions/wip";
 import type { UserOption, WipRowDto } from "@/server/services/wip";
-import { Avatar } from "../ui/bits";
+import { EmptyState } from "../ui/bits";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { FreshValue } from "../ui/motion";
 import { Page, PageHeader } from "../ui/page";
-import { Cell, HeadCell, Row, RowHead, RowTable } from "../ui/row-table";
+import { Segmented } from "../ui/segmented";
 import { useAction } from "../ui/toast";
 import { useDeepLink, useFreshRow } from "../ui/use-deep-link";
 import { WipDrawer } from "./wip-drawer";
-
-const COLUMNS = "56px minmax(180px,1.4fr) 150px 140px minmax(150px,1fr) 160px 130px 150px 190px 130px 190px";
-
-function BrokerLine({ name, initials }: { name: string; initials: string }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <Avatar initials={initials} size={26} ring={false} />
-      <span className="truncate">{name}</span>
-    </div>
-  );
-}
+import { WipExport } from "./wip-export";
+import { WipImport } from "./wip-import";
+import { WipGrid, WipList } from "./wip-records";
 
 export interface WipCard {
   title: string;
@@ -50,25 +42,82 @@ interface WipScreenProps {
   defaultClosure: string;
   canCreate: boolean;
   canInvoice: boolean;
+  /** The saved layout (cookie), so the first render is already the right one. */
+  initialView: WipView;
+  /** People who can't edit every row may import only rows they're a broker on. */
+  importOnlyMine: boolean;
 }
 
-export function WipScreen({ rows, cards, users, me, today, monthEnd, defaultClosure, canCreate, canInvoice }: WipScreenProps) {
+const VIEWS = [
+  {
+    value: "grid",
+    label: (
+      <span className="flex items-center gap-1.5">
+        <Icon name="grid" size={14} />
+        <span className="max-sm:sr-only">Grid</span>
+      </span>
+    ),
+  },
+  {
+    value: "list",
+    label: (
+      <span className="flex items-center gap-1.5">
+        <Icon name="list" size={14} />
+        <span className="max-sm:sr-only">List</span>
+      </span>
+    ),
+  },
+] as const satisfies readonly { value: WipView; label: React.ReactNode }[];
+
+export function WipScreen({ rows, cards, users, me, today, monthEnd, defaultClosure, canCreate, canInvoice, initialView, importOnlyMine }: WipScreenProps) {
   const params = useSearchParams();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<WipRemark | "ALL">("ALL");
+  const [view, setView] = useState<WipView>(initialView);
   const [drawer, setDrawer] = useState<{ open: boolean; row: WipRowDto | null }>(() => ({ open: params.get("new") === "1" && canCreate, row: null }));
+  // A new key each time the import opens, so it starts empty.
+  const [importer, setImporter] = useState({ open: false, key: 0 });
   const [fresh, setFresh] = useFreshRow(params.get("focus"));
   const remark = useAction(setRemarkAction);
   useDeepLink("/wip", "wip");
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return rows.filter(
-      (r) =>
-        (filter === "ALL" || r.remark === filter) &&
-        (!q || [r.tenantName, r.building, r.location, r.landlordName, ...r.primary.map((b) => b.name), ...r.secondary.map((b) => b.name)].join(" ").toLowerCase().includes(q)),
-    );
-  }, [rows, query, filter]);
+  // Typing stays quick on a long WIP: the cards follow the search a moment later.
+  const search = useDeferredValue(query);
+  const visible = useMemo(() => rows.filter((r) => wipMatches(r, search, filter)), [rows, search, filter]);
+  const counts = useMemo(() => {
+    const byRemark = new Map<WipRemark, number>();
+    for (const r of rows) byRemark.set(r.remark, (byRemark.get(r.remark) ?? 0) + 1);
+    return byRemark;
+  }, [rows]);
+  const filtered = Boolean(query.trim()) || filter !== "ALL";
+
+  const changeView = (next: WipView) => {
+    setView(next);
+    savePref(WIP_VIEW_COOKIE, next);
+  };
+  const runRemark = remark.run;
+  const onEdit = useCallback((row: WipRowDto) => setDrawer({ open: true, row }), []);
+  const onRemark = useCallback(
+    (row: WipRowDto, next: WipRemark) => {
+      setFresh(row.id);
+      void runRemark({ id: row.id, remark: next });
+    },
+    [runRemark, setFresh],
+  );
+  const records = { rows: visible, today, monthEnd, fresh, remarkPending: remark.pending, onEdit, onRemark };
+  // Stable, so an open drawer doesn't re-run its focus handling whenever this screen re-renders.
+  const closeDrawer = useCallback(() => setDrawer({ open: false, row: null }), []);
+  const closeImport = useCallback(() => setImporter((s) => ({ ...s, open: false })), []);
+
+  // After an import, the first new row glows and scrolls into view once the refreshed rows arrive.
+  const arriving = useRef<string | null>(null);
+  useEffect(() => {
+    const id = arriving.current;
+    if (!id || !rows.some((r) => r.id === id)) return;
+    arriving.current = null;
+    setFresh(id);
+    requestAnimationFrame(() => document.getElementById(`wip-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  }, [rows, setFresh]);
 
   return (
     <Page>
@@ -76,30 +125,20 @@ export function WipScreen({ rows, cards, users, me, today, monthEnd, defaultClos
         title="WIP"
         actions={
           <>
-            <div className="flex h-10 items-center gap-2 rounded-pill bg-surface px-3.5 shadow-inset">
-              <Icon name="search" size={15} color="var(--color-muted)" />
-              <input
-                aria-label="Search WIP"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Tenant, location, broker"
-                className="w-[200px] border-0 bg-transparent text-[13px] outline-none max-sm:w-[140px]"
-              />
-            </div>
-            <select
-              aria-label="Filter by remark"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value as WipRemark | "ALL")}
-              className="hit-44 h-10 cursor-pointer rounded-pill border-0 bg-surface px-3.5 text-[13px] text-ink shadow-raised outline-none"
-            >
-              <option value="ALL">All remarks</option>
-              {WIP_REMARKS.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label} · {rows.filter((w) => w.remark === r.value).length}
-                </option>
-              ))}
-            </select>
-            {canCreate && <Button onClick={() => setDrawer({ open: true, row: null })}>+ New Tenant / Lead</Button>}
+            {canCreate && (
+              <Button variant="surface" icon="upload" onClick={() => setImporter((s) => ({ open: true, key: s.key + 1 }))}>
+                Import
+              </Button>
+            )}
+            <WipExport total={rows.length} shown={visible.length} query={search} remark={filter} />
+            {canCreate && (
+              <Button onClick={() => setDrawer({ open: true, row: null })}>
+                {/* Phones show "+ New"; the full name is still read out. */}
+                <span>
+                  + New<span className="max-sm:sr-only"> Tenant / Lead</span>
+                </span>
+              </Button>
+            )}
           </>
         }
       />
@@ -128,108 +167,89 @@ export function WipScreen({ rows, cards, users, me, today, monthEnd, defaultClos
         ))}
       </div>
 
-      <RowTable minWidth={1640} columns={COLUMNS} label="Work in progress">
-        <RowHead>
-          <HeadCell>Sl. No.</HeadCell>
-          <HeadCell>Tenant Name</HeadCell>
-          <HeadCell>Area/Seats</HeadCell>
-          <HeadCell>Price/Rent</HeadCell>
-          <HeadCell>Location</HeadCell>
-          <HeadCell>Landlord / Operator</HeadCell>
-          <HeadCell align="right">Estimated Fees</HeadCell>
-          <HeadCell>Primary Broker</HeadCell>
-          <HeadCell>Secondary Broker</HeadCell>
-          <HeadCell>Est. Closure Date</HeadCell>
-          <HeadCell>Remark</HeadCell>
-        </RowHead>
-        {visible.map((r) => {
-          const open = !CLOSED_REMARKS.includes(r.remark);
-          const past = open && r.closureDate < today;
-          const soon = !past && r.closureDate <= monthEnd;
-          const remarkMeta = WIP_REMARK[r.remark];
-          return (
-            <Row key={r.id} id={`wip-${r.id}`} highlighted={fresh === r.id}>
-                <Cell className="text-muted">{r.sl}</Cell>
-                <Cell className="flex items-center gap-2.5">
-                  <Avatar initials={r.initials} />
-                  {r.canEdit ? (
-                    <button type="button" onClick={() => setDrawer({ open: true, row: r })} className="min-w-0 truncate border-0 bg-transparent p-0 text-left text-sm hover:text-link" title={`Edit ${r.tenantName}`}>
-                      {r.tenantName}
-                    </button>
-                  ) : (
-                    <span className="truncate text-sm">{r.tenantName}</span>
-                  )}
-                </Cell>
-                <Cell>{areaLabel(r.pricingBasis, r.areaSqft, r.seats)}</Cell>
-                <Cell className="flex flex-col">
-                  <span>{rateLabel(r.pricingBasis, r.ratePaise)}</span>
-                  <span className="text-[11px] text-muted">{rentLine(r.pricingBasis, r.monthlyRentPaise)}</span>
-                </Cell>
-                <Cell className="flex flex-col">
-                  <span className="truncate">{r.building || "—"}</span>
-                  <span className="text-[11px] text-muted">{r.location}</span>
-                </Cell>
-                <Cell className="flex flex-col">
-                  <span className="truncate">{r.landlordName || "—"}</span>
-                  <span className="text-[11px] text-muted">{r.landlordType === "LANDLORD" ? "Landlord" : "Operator"}</span>
-                </Cell>
-                <Cell align="right">{formatCompactINR(r.estFeesPaise)}</Cell>
-                <Cell className="flex flex-col gap-1">
-                  {r.primary.map((b) => (
-                    <BrokerLine key={b.name} {...b} />
-                  ))}
-                </Cell>
-                <Cell className="flex flex-col gap-1">
-                  {r.secondary.length ? (
-                    r.secondary.map((b) => <BrokerLine key={b.name} {...b} />)
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <Avatar initials="—" size={26} tone="dashed" />
-                      <span className="text-muted">—</span>
-                    </div>
-                  )}
-                </Cell>
-                <Cell>
-                  <span
-                    className="inline-flex h-6 items-center whitespace-nowrap rounded-pill px-2.5 text-[11px] font-medium"
-                    style={{ background: past ? "var(--color-primary)" : soon ? "var(--color-primary-tint)" : "var(--color-chip-2)", color: past ? "#fff" : soon ? "var(--color-navy-950)" : "var(--color-muted)" }}
-                  >
-                    {formatDate(r.closureDate)}
-                    {past ? " · overdue" : ""}
-                  </span>
-                </Cell>
-                <Cell className="relative flex items-center">
-                  <span className="pointer-events-none absolute left-3 h-[7px] w-[7px] rounded-pill" style={{ background: remarkMeta.color }} />
-                  {r.canEdit ? (
-                    <select
-                      aria-label={`Remark for ${r.tenantName}`}
-                      value={r.remark}
-                      disabled={remark.pending}
-                      onChange={(e) => {
-                        setFresh(r.id);
-                        void remark.run({ id: r.id, remark: e.target.value as WipRemark });
-                      }}
-                      className="h-[34px] w-full cursor-pointer appearance-none rounded-pill border-0 pl-[26px] pr-[30px] text-xs font-medium text-ink outline-none focus:shadow-focus"
-                      style={{ background: tint(remarkMeta.color) }}
-                    >
-                      {WIP_REMARKS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="flex h-[34px] w-full items-center rounded-pill pl-[26px] text-xs font-medium" style={{ background: tint(remarkMeta.color) }}>
-                      {remarkMeta.label}
-                    </span>
-                  )}
-                  {r.canEdit && <Icon name="chevronDown" size={12} strokeWidth={2} color="var(--color-muted)" className="pointer-events-none absolute right-3" />}
-                </Cell>
-            </Row>
-          );
-        })}
-        {visible.length === 0 && <div className="p-10 text-center text-[13px] text-muted">{rows.length ? "No WIP entries match." : "No WIP entries yet. Add your first tenant / lead."}</div>}
-      </RowTable>
+      {/* Phones: the search on its own line, then the filter, the count and the layout switch. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="search" aria-label="WIP rows" className="flex h-10 min-w-0 flex-[1_1_100%] items-center gap-2 rounded-pill bg-surface pl-3.5 pr-1.5 shadow-inset sm:max-w-[420px] sm:flex-[1_1_260px]">
+          <Icon name="search" size={15} color="var(--color-muted)" />
+          <input
+            aria-label="Search WIP"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                setQuery("");
+              }
+            }}
+            placeholder="Tenant, building, location or broker"
+            enterKeyHint="search"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => setQuery("")}
+              className="hit-44 flex h-7 w-7 flex-none animate-pop-in items-center justify-center rounded-pill border-0 bg-chip-2 text-muted transition-colors hover:bg-raised hover:text-ink"
+            >
+              <Icon name="close" size={11} strokeWidth={2.2} />
+            </button>
+          )}
+        </div>
+        <select
+          aria-label="Filter by remark"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value as WipRemark | "ALL")}
+          className="hit-44 h-10 min-w-0 cursor-pointer rounded-pill border-0 bg-surface px-3.5 text-[13px] text-ink shadow-raised outline-none focus:shadow-focus max-sm:flex-1"
+        >
+          <option value="ALL">All remarks · {rows.length}</option>
+          {WIP_REMARKS.map((r) => (
+            <option key={r.value} value={r.value}>
+              {r.label} · {counts.get(r.value) ?? 0}
+            </option>
+          ))}
+        </select>
+        <div className="ml-auto flex items-center gap-3">
+          <span className="whitespace-nowrap text-xs tabular-nums text-muted" aria-live="polite">
+            {filtered ? `${groupIndian(String(visible.length))} of ${groupIndian(String(rows.length))}` : `${groupIndian(String(rows.length))} ${rows.length === 1 ? "row" : "rows"}`}
+          </span>
+          <div className="flex items-center">
+            <Segmented label="Layout" options={VIEWS} value={view} onChange={changeView} />
+          </div>
+        </div>
+      </div>
+
+      {/* Keyed by layout, so switching plays the arrival once (cards one after another, the table as a whole). */}
+      <div key={view} className={view === "list" ? "animate-item-in" : undefined}>
+        {visible.length === 0 ? (
+          <EmptyState className="rounded-card bg-card">
+            {rows.length ? (
+              <>
+                No WIP rows match.{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("ALL");
+                  }}
+                  className="border-0 bg-transparent p-0 text-link underline-offset-2 hover:underline"
+                >
+                  Clear the search and filter
+                </button>
+              </>
+            ) : canCreate ? (
+              "No WIP entries yet. Add your first tenant / lead, or import them from a file."
+            ) : (
+              "No WIP entries yet."
+            )}
+          </EmptyState>
+        ) : view === "grid" ? (
+          <WipGrid {...records} />
+        ) : (
+          <WipList {...records} />
+        )}
+      </div>
 
       <WipDrawer
         open={drawer.open}
@@ -238,12 +258,27 @@ export function WipScreen({ rows, cards, users, me, today, monthEnd, defaultClos
         me={me}
         defaultClosure={defaultClosure}
         canInvoice={canInvoice}
-        onClose={() => setDrawer({ open: false, row: null })}
+        onClose={closeDrawer}
         onSaved={(id) => {
           setDrawer({ open: false, row: null });
           if (id) setFresh(id);
         }}
       />
+      {canCreate && (
+        <WipImport
+          key={importer.key}
+          open={importer.open}
+          mustIncludeMe={importOnlyMine}
+          onClose={closeImport}
+          onImported={(ids) => {
+            closeImport();
+            // Clear the search and filter so the new rows are on screen.
+            setQuery("");
+            setFilter("ALL");
+            arriving.current = ids[0] ?? null;
+          }}
+        />
+      )}
     </Page>
   );
 }

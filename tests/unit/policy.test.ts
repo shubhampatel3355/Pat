@@ -43,6 +43,10 @@ describe("employees", () => {
     expect(can(employee, "update", { type: "wip", brokerUserIds: ["someone-else"] })).toBe(false);
     expect(can(employee, "delete", { type: "wip", brokerUserIds: ["emp-1"] })).toBe(false);
   });
+  it("export and import WIP (the export holds only the rows they can see; the import only rows they're a broker on)", () => {
+    expect(can(employee, "export", { type: "wip" })).toBe(true);
+    expect(can(employee, "create", { type: "wip" })).toBe(true);
+  });
   it("never see client contact info", () => expect(can(employee, "view_contacts", { type: "bd", primaryBrokerId: "emp-1" })).toBe(false));
   it("have full Vehicle Management except confirming others' bookings", () => {
     expect(can(employee, "create", { type: "cab" })).toBe(true);

@@ -4,55 +4,19 @@ import { refresh } from "./refresh";
 import { z } from "zod";
 import { ok } from "@/lib/action-result";
 import { WIP_REMARK } from "@/lib/constants";
-import { isoToDate } from "@/lib/dates";
 import { leadInputSchema, WIP_REMARK_VALUES } from "@/lib/schemas/wip";
-import { estimatedFeesPaise } from "@/lib/wip";
 import { writeAudit } from "../audit";
 import { db } from "../db";
 import { assertCan, can, has } from "../policy";
 import { notify } from "../services/notify";
-import { brokerUserIds, leadInclude } from "../services/wip";
+import { brokerRows, brokerUserIds, involvedIds, leadData, leadInclude } from "../services/wip";
 import { onRemarkChanged } from "../services/wip-effects";
 import { defineAction, UserError } from "./define";
-
-type LeadInput = z.infer<typeof leadInputSchema>;
 
 async function assertActiveUsers(ids: string[]) {
   if (!ids.length) return;
   const found = await db.user.count({ where: { id: { in: ids }, active: true, deletedAt: null } });
   if (found !== new Set(ids).size) throw new UserError("One of the selected brokers is no longer active");
-}
-
-function involvedIds(input: LeadInput): string[] {
-  return [...input.primaryBrokerIds, ...input.secondaryBrokers.flatMap((b) => ("userId" in b ? [b.userId] : []))];
-}
-
-function brokerRows(input: LeadInput) {
-  return [
-    ...input.primaryBrokerIds.map((userId, position) => ({ role: "PRIMARY" as const, userId, externalName: null, position })),
-    ...input.secondaryBrokers.map((b, position) => ({
-      role: "SECONDARY" as const,
-      userId: "userId" in b ? b.userId : null,
-      externalName: "externalName" in b ? b.externalName : null,
-      position,
-    })),
-  ];
-}
-
-function leadData(input: LeadInput) {
-  return {
-    tenantName: input.tenantName,
-    pricingBasis: input.pricingBasis,
-    areaSqft: input.pricingBasis === "PER_SQFT" ? input.areaSqft : null,
-    seats: input.pricingBasis === "PER_SEAT" ? input.seats : null,
-    ratePaise: BigInt(input.ratePaise),
-    building: input.building || null,
-    location: input.location,
-    landlordType: input.landlordType,
-    landlordName: input.landlordName || null,
-    estFeesPaise: BigInt(estimatedFeesPaise(input.pricingBasis, input.ratePaise, input.areaSqft, input.seats)),
-    closureDate: isoToDate(input.closureDate),
-  };
 }
 
 export const createLeadAction = defineAction({

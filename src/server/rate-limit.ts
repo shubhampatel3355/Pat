@@ -36,4 +36,6 @@ export const LIMITS = {
   uploadPerUser: { limit: 60, windowSec: 10 * 60 },
   pdfPerUser: { limit: 40, windowSec: 5 * 60 },
   exportPerUser: { limit: 20, windowSec: 10 * 60 },
+  // A WIP import is checked, then imported: two requests per file.
+  importPerUser: { limit: 40, windowSec: 10 * 60 },
 } as const;

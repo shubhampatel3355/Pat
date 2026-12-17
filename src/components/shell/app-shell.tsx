@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { formatDayMonth, formatTime12, isoDateIST, addDaysIso, timeIST } from "@/lib/dates";
 import { BRAND_MARK } from "@/lib/icons";
+import { RAIL_COOKIE, savePref } from "@/lib/prefs";
 import { markNotificationsReadAction, signOutAction } from "@/server/actions/shell";
 import { cn } from "../ui/cn";
 import { Icon } from "../ui/icon";
@@ -26,11 +27,18 @@ interface AppShellProps {
   nav: ShellNavGroup[];
   quickCreate: ShellQuickItem[];
   live: LiveSnapshot;
+  /** The menu rail kept expanded with its labels (saved in a cookie). */
+  railOpen: boolean;
   children: React.ReactNode;
 }
 
-export function AppShell({ user, nav, quickCreate, live, children }: AppShellProps) {
+export function AppShell({ user, nav, quickCreate, live, railOpen: savedRailOpen, children }: AppShellProps) {
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(savedRailOpen);
+  const toggleRail = () => {
+    setRailOpen(!railOpen);
+    savePref(RAIL_COOKIE, railOpen ? "closed" : "open");
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -54,8 +62,16 @@ export function AppShell({ user, nav, quickCreate, live, children }: AppShellPro
           </a>
           <ToastProvider>
             <TopBar user={user} quickCreate={quickCreate} onOpenSearch={() => setCmdOpen(true)} />
-            <Rail nav={nav} />
-            <main id="pm-content" tabIndex={-1} className="pm-scroll absolute bottom-0 left-[76px] right-0 top-[68px] overflow-y-auto pb-8 pr-6 outline-none max-md:left-3 max-md:pb-24 max-md:pr-3">
+            <Rail nav={nav} open={railOpen} onToggle={toggleRail} />
+            {/* The page starts beside the rail, open or not: the rail never covers it. */}
+            <main
+              id="pm-content"
+              tabIndex={-1}
+              className={cn(
+                "pm-scroll absolute bottom-0 right-0 top-[68px] overflow-y-auto pb-8 pr-6 outline-none transition-[left] duration-(--duration-overlay) ease-spring max-md:left-3 max-md:pb-24 max-md:pr-3",
+                railOpen ? "left-[256px]" : "left-[76px]",
+              )}
+            >
               {children}
             </main>
             <MobileNav nav={nav} onMore={() => setCmdOpen(true)} />
@@ -315,77 +331,123 @@ function MobileNav({ nav, onMore }: { nav: ShellNavGroup[]; onMore: () => void }
 
 // ── Rail ───────────────────────────────────────────────────────────────────────
 
-function Rail({ nav }: { nav: ShellNavGroup[] }) {
+/** Where a rail item's name shows while the rail is collapsed: beside the item, in the app frame's coordinates. */
+interface RailTip {
+  label: string;
+  top: number;
+  left: number;
+}
+
+/**
+ * The menu rail: icons, or icons with their names when expanded (the toggle at the bottom; the choice is remembered).
+ * It never covers the page: the page starts beside it either way. Collapsed, an item's name shows beside it on hover
+ * or keyboard focus.
+ */
+function Rail({ nav, open, onToggle }: { nav: ShellNavGroup[]; open: boolean; onToggle: () => void }) {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
   const [signingOut, start] = useTransition();
+  const [tip, setTip] = useState<RailTip | null>(null);
+
+  const showTip = (el: HTMLElement, label: string) => {
+    const frame = document.getElementById("pm-frame")?.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    setTip({ label, top: r.top - (frame?.top ?? 0) + r.height / 2, left: r.right - (frame?.left ?? 0) + 10 });
+  };
+  const hideTip = () => setTip(null);
+  const tipFor = (label: string) => ({
+    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showTip(e.currentTarget, label),
+    onMouseLeave: hideTip,
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (e.currentTarget.matches(":focus-visible")) showTip(e.currentTarget, label);
+    },
+    onBlur: hideTip,
+  });
+  const label = (text: string) => (
+    <span className="text-[13px] font-medium transition-opacity duration-(--duration-micro) ease-standard" style={{ opacity: open ? 1 : 0 }}>
+      {text}
+    </span>
+  );
+
   return (
-    <nav
-      aria-label="Main"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
-      }}
-      className="pm-scroll absolute bottom-2 left-1.5 top-[72px] z-[25] flex flex-col gap-1.5 overflow-y-auto overflow-x-hidden rounded-card p-1.5 transition-[width,background-color,box-shadow] duration-(--duration-overlay) ease-spring max-md:hidden"
-      style={{
-        width: open ? 232 : 52,
-        background: open ? "light-dark(rgba(244,244,244,.62), rgba(28,31,36,.86))" : "transparent",
-        backdropFilter: open ? "blur(24px)" : "none",
-        WebkitBackdropFilter: open ? "blur(24px)" : "none",
-        boxShadow: open ? "var(--shadow-glass)" : "none",
-      }}
-    >
-      {nav.map((g) => (
-        <div key={g.label} className="flex flex-col gap-1.5">
-          <span
-            className="flex items-end overflow-hidden whitespace-nowrap pl-3 text-[11px] text-muted transition-[height,opacity] duration-(--duration-base) ease-standard"
-            style={{ height: open ? 18 : 0, opacity: open ? 1 : 0 }}
-          >
-            {g.label}
-          </span>
-          {g.items.map((it) => {
-            const active = pathname === it.href || pathname.startsWith(`${it.href}/`);
-            return (
-              <Link
-                key={it.href}
-                href={it.href}
-                title={it.label}
-                aria-current={active ? "page" : undefined}
-                className="group flex h-10 items-center gap-3 whitespace-nowrap rounded-pill text-left text-ink transition-colors duration-(--duration-micro) hover:bg-raised/45 hover:text-ink"
-              >
-                <span
-                  className={cn(
-                    "flex h-10 w-10 flex-none items-center justify-center rounded-pill transition-[background-color,color,box-shadow,transform,scale] duration-(--duration-base) ease-standard group-active:scale-[.96]",
-                    active ? "bg-primary text-white shadow-primary" : "bg-surface text-ink shadow-raised group-hover:bg-raised",
-                  )}
-                >
-                  <Icon name={it.icon} size={18} />
-                </span>
-                <span className="text-[13px] font-medium transition-opacity duration-(--duration-micro) ease-standard" style={{ opacity: open ? 1 : 0 }}>
-                  {it.label}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      ))}
-      <div className="min-h-1.5 flex-1" />
-      <button
-        type="button"
-        title="Log out"
-        disabled={signingOut}
-        onClick={() => start(() => signOutAction())}
-        className="flex h-10 flex-none items-center gap-3 whitespace-nowrap rounded-pill border-0 bg-transparent p-0 hover:bg-raised/45"
+    <>
+      <nav
+        aria-label="Main"
+        onScroll={hideTip}
+        className="pm-scroll absolute bottom-2 left-1.5 top-[72px] z-[25] flex flex-col gap-1.5 overflow-y-auto overflow-x-hidden rounded-card p-1.5 transition-[width] duration-(--duration-overlay) ease-spring max-md:hidden"
+        style={{ width: open ? 232 : 52 }}
       >
-        <span className={cn("flex h-10 w-10 flex-none items-center justify-center rounded-pill", RAISED)}>
-          <Icon name="logout" size={18} />
+        {nav.map((g) => (
+          <div key={g.label} className="flex flex-col gap-1.5">
+            <span
+              aria-hidden={!open}
+              className="flex items-end overflow-hidden whitespace-nowrap pl-3 text-[11px] text-muted transition-[height,opacity] duration-(--duration-base) ease-standard"
+              style={{ height: open ? 18 : 0, opacity: open ? 1 : 0 }}
+            >
+              {g.label}
+            </span>
+            {g.items.map((it) => {
+              const active = pathname === it.href || pathname.startsWith(`${it.href}/`);
+              return (
+                <Link
+                  key={it.href}
+                  href={it.href}
+                  aria-current={active ? "page" : undefined}
+                  onClick={hideTip}
+                  {...(open ? {} : tipFor(it.label))}
+                  className="group flex h-10 flex-none items-center gap-3 whitespace-nowrap rounded-pill text-left text-ink transition-colors duration-(--duration-micro) hover:bg-raised/45 hover:text-ink"
+                >
+                  <span
+                    className={cn(
+                      "flex h-10 w-10 flex-none items-center justify-center rounded-pill transition-[background-color,color,box-shadow,transform,scale] duration-(--duration-base) ease-standard group-active:scale-[.96]",
+                      active ? "bg-primary text-white shadow-primary" : "bg-surface text-ink shadow-raised group-hover:bg-raised",
+                    )}
+                  >
+                    <Icon name={it.icon} size={18} />
+                  </span>
+                  {label(it.label)}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+        <div className="min-h-1.5 flex-1" />
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => {
+            hideTip();
+            onToggle();
+          }}
+          {...(open ? {} : tipFor("Expand menu"))}
+          className="group flex h-10 flex-none items-center gap-3 whitespace-nowrap rounded-pill border-0 bg-transparent p-0 text-left text-ink hover:bg-raised/45"
+        >
+          <span className={cn("flex h-10 w-10 flex-none items-center justify-center rounded-pill group-hover:bg-field", RAISED, PRESS)}>
+            <Icon name={open ? "chevronLeft" : "chevronRight"} size={18} />
+          </span>
+          {label(open ? "Collapse menu" : "Expand menu")}
+        </button>
+        <button
+          type="button"
+          disabled={signingOut}
+          onClick={() => start(() => signOutAction())}
+          {...(open ? {} : tipFor("Log out"))}
+          className="group flex h-10 flex-none items-center gap-3 whitespace-nowrap rounded-pill border-0 bg-transparent p-0 text-left text-ink hover:bg-raised/45"
+        >
+          <span className={cn("flex h-10 w-10 flex-none items-center justify-center rounded-pill group-hover:bg-field", RAISED, PRESS)}>
+            <Icon name="logout" size={18} />
+          </span>
+          {label(signingOut ? "Logging out…" : "Log out")}
+        </button>
+      </nav>
+      {!open && tip && (
+        <span
+          aria-hidden="true"
+          className="glass-menu pointer-events-none absolute z-[26] -translate-y-1/2 animate-fade-in whitespace-nowrap rounded-pill px-3 py-1.5 text-xs font-medium text-ink shadow-glass max-md:hidden"
+          style={{ top: tip.top, left: tip.left }}
+        >
+          {tip.label}
         </span>
-        <span className="text-[13px] font-medium" style={{ opacity: open ? 1 : 0 }}>
-          Log out
-        </span>
-      </button>
-    </nav>
+      )}
+    </>
   );
 }

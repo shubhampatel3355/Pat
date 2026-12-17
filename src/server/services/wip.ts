@@ -1,10 +1,12 @@
 import "server-only";
+import type { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import type { LandlordType, PricingBasis, WipRemark } from "@/generated/prisma/enums";
 import { CLOSED_REMARKS } from "@/lib/constants";
-import { dateToIso, fyQuarterOfIso, isoDateIST } from "@/lib/dates";
+import { dateToIso, fyQuarterOfIso, isoDateIST, isoToDate } from "@/lib/dates";
 import { toPaise } from "@/lib/money";
-import { monthlyRentPaise } from "@/lib/wip";
+import type { leadInputSchema } from "@/lib/schemas/wip";
+import { estimatedFeesPaise, monthlyRentPaise } from "@/lib/wip";
 import { initialsOf } from "../auth/session";
 import { db } from "../db";
 import { can, has, type SessionUser } from "../policy";
@@ -54,6 +56,44 @@ type LeadWithBrokers = Prisma.LeadGetPayload<{ include: typeof leadInclude }>;
 
 export function brokerUserIds(lead: { brokers: { userId: string | null }[] }): string[] {
   return lead.brokers.flatMap((b) => (b.userId ? [b.userId] : []));
+}
+
+/** A validated lead from the form or an import row. */
+export type LeadInputData = z.output<typeof leadInputSchema>;
+
+/** Team members on a lead (primary and secondary): a person who can't edit every row must be one of them. */
+export function involvedIds(input: LeadInputData): string[] {
+  return [...input.primaryBrokerIds, ...input.secondaryBrokers.flatMap((b) => ("userId" in b ? [b.userId] : []))];
+}
+
+/** The lead_brokers rows for a lead, in the order they were given. */
+export function brokerRows(input: LeadInputData) {
+  return [
+    ...input.primaryBrokerIds.map((userId, position) => ({ role: "PRIMARY" as const, userId, externalName: null, position })),
+    ...input.secondaryBrokers.map((b, position) => ({
+      role: "SECONDARY" as const,
+      userId: "userId" in b ? b.userId : null,
+      externalName: "externalName" in b ? b.externalName : null,
+      position,
+    })),
+  ];
+}
+
+/** The lead's own columns (fees are one month's rent, worked out here). */
+export function leadData(input: LeadInputData) {
+  return {
+    tenantName: input.tenantName,
+    pricingBasis: input.pricingBasis,
+    areaSqft: input.pricingBasis === "PER_SQFT" ? input.areaSqft : null,
+    seats: input.pricingBasis === "PER_SEAT" ? input.seats : null,
+    ratePaise: BigInt(input.ratePaise),
+    building: input.building || null,
+    location: input.location,
+    landlordType: input.landlordType,
+    landlordName: input.landlordName || null,
+    estFeesPaise: BigInt(estimatedFeesPaise(input.pricingBasis, input.ratePaise, input.areaSqft, input.seats)),
+    closureDate: isoToDate(input.closureDate),
+  };
 }
 
 function chip(b: LeadWithBrokers["brokers"][number]): BrokerChip {

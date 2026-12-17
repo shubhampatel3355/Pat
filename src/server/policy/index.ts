@@ -79,7 +79,8 @@ export function can(u: SessionUser, action: Action, r: Resource): boolean {
       if (action === "create") return true; // anyone can add a mandate; they must be a broker on it unless they can edit all
       if (action === "update") return has(u, "wip.edit_all") || mine;
       if (action === "delete") return has(u, "wip.delete");
-      if (action === "export") return has(u, "wip.view_all");
+      // Everyone exports the rows they can see: the export is scoped like the list (wipScope).
+      if (action === "export") return true;
       return false;
     }
 

@@ -30,9 +30,9 @@ export function RowHead({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function HeadCell({ children, align = "left" }: { children?: React.ReactNode; align?: "left" | "right" }) {
+export function HeadCell({ children, align = "left", className }: { children?: React.ReactNode; align?: "left" | "right"; className?: string }) {
   return (
-    <span role="columnheader" className={align === "right" ? "text-right" : undefined}>
+    <span role="columnheader" className={cn(align === "right" && "text-right", className) || undefined}>
       {children}
     </span>
   );

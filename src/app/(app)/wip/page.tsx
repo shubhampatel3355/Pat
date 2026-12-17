@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { WipScreen, type WipCard } from "@/components/wip/wip-screen";
 import { addDaysIso, isoDateIST } from "@/lib/dates";
 import { formatCompactINR } from "@/lib/money";
+import { WIP_VIEW_COOKIE } from "@/lib/prefs";
+import { isWipView } from "@/lib/wip";
 import { requireUser } from "@/server/auth/session";
 import { can, has } from "@/server/policy";
 import { activeUserOptions, listWip, wipCards, wipTarget } from "@/server/services/wip";
@@ -19,7 +22,8 @@ export default async function WipPage() {
   const user = await requireUser();
   if (!can(user, "view", { type: "wip" })) notFound();
   const today = isoDateIST();
-  const [rows, target, users] = await Promise.all([listWip(user), wipTarget(user, today), activeUserOptions()]);
+  const [rows, target, users, jar] = await Promise.all([listWip(user), wipTarget(user, today), activeUserOptions(), cookies()]);
+  const savedView = jar.get(WIP_VIEW_COOKIE)?.value;
   const { quarterLabel, currentPaise, mandates } = wipCards(rows, today);
 
   const t = target ?? 0;
@@ -68,6 +72,8 @@ export default async function WipPage() {
       defaultClosure={lastDayOfMonth(addDaysIso(today, 1), 1)}
       canCreate={can(user, "create", { type: "wip" })}
       canInvoice={has(user, "invoices.create")}
+      initialView={isWipView(savedView) ? savedView : "grid"}
+      importOnlyMine={!has(user, "wip.edit_all")}
     />
   );
 }

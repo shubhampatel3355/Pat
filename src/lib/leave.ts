@@ -248,14 +248,5 @@ export function parseIcsHolidays(ics: string): [string, string][] {
   return days;
 }
 
-/** One CSV cell: quoted, and text that a spreadsheet would run as a formula starts with an apostrophe. */
-export function csvCell(value: string | number): string {
-  let v = String(value);
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
-  return `"${v.replace(/"/g, '""')}"`;
-}
-
-/** A UTF-8 CSV (with the byte-order mark Excel needs to read ₹ and accents), CRLF line ends. */
-export function toCsv(rows: (string | number)[][]): string {
-  return `﻿${rows.map((r) => r.map(csvCell).join(",")).join("\r\n")}`;
-}
+// CSV helpers moved to ./csv (shared with WIP import / export); still exported here for the leave report.
+export { csvCell, toCsv } from "./csv";
