@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { formatDate } from "@/lib/dates";
-import { fmtDays, GENDER_LABEL, type Gender, isPaidLeave, MONTH_NAMES, PAID_RULE, parseIcsHolidays } from "@/lib/leave";
+import { builtInRule, fmtDays, GENDER_LABEL, type Gender, isPaidLeave, isUnpaidLeave, MONTH_NAMES, parseIcsHolidays } from "@/lib/leave";
 import { deleteHolidayAction, deleteLeaveTypeAction, importHolidaysAction, saveHolidayAction, saveLeaveTypeAction, setLeaveTypeActiveAction } from "@/server/actions/leave";
 import type { HolidayDto, LeaveTypeDto } from "@/server/services/leave";
 import { Toggle } from "../ui/bits";
@@ -13,6 +13,7 @@ import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Drawer } from "../ui/overlay";
 import { useAction, useToast } from "../ui/toast";
+import { LeavePolicy } from "./leave-policy";
 import { SoftButton } from "./leave-requests";
 import type { LeaveModel } from "./model";
 
@@ -240,6 +241,7 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
 
   return (
     <section aria-label="Leave types" className="flex flex-col gap-3">
+      <LeavePolicy />
       <div className="flex justify-end">
         <Button icon="plus" onClick={() => open(null)}>
           Add leave type
@@ -255,7 +257,7 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
               </h2>
               {t.code ? (
                 <span
-                  title={isPaidLeave(t) ? PAID_RULE : "Paid, 1 day per month, lapses monthly, no carry-forward, female employees only"}
+                  title={builtInRule(t)}
                   className="flex h-6 items-center rounded-pill bg-chip px-2.5 text-[11px] font-medium"
                 >
                   Rules locked
@@ -279,9 +281,9 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
               <dt className="text-muted">Annual quota</dt>
               <dd className="m-0 text-right">{fmtDays(t.quota)} days</dd>
               <dt className="text-muted">Monthly credit</dt>
-              <dd className="m-0 text-right">{fmtDays(t.credit)} / month</dd>
+              <dd className="m-0 text-right">{isUnpaidLeave(t) ? "All from 1 Jan" : `${fmtDays(t.credit)} / month`}</dd>
               <dt className="text-muted">Carry-forward</dt>
-              <dd className="m-0 text-right">{isPaidLeave(t) ? "Month to month; lapses 31 Dec" : t.carry ? "Yes" : "No"}</dd>
+              <dd className="m-0 text-right">{isPaidLeave(t) ? "Month to month; lapses 31 Dec" : isUnpaidLeave(t) ? "No; lapses 31 Dec" : t.carry ? "Yes" : "No"}</dd>
               <dt className="text-muted">Paid</dt>
               <dd className="m-0 text-right">{t.paid ? "Paid" : "Unpaid"}</dd>
               <dt className="text-muted">Available to</dt>

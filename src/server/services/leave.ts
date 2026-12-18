@@ -1,7 +1,7 @@
 import "server-only";
 import type { LeaveRequest as LeaveRequestRow, LeaveType as LeaveTypeRow, Role } from "@/generated/prisma/client";
 import { dateToIso, formatDateTime, isoDateIST } from "@/lib/dates";
-import { dueCredits, type Gender, type LeaveCredit, type LeaveStatus, type LeaveTypeRule, MONTH_NAMES, PAID_CODE } from "@/lib/leave";
+import { dueCredits, type Gender, type LeaveCredit, type LeaveStatus, type LeaveTypeRule, MONTH_NAMES, PAID_CODE, UNPAID_CODE } from "@/lib/leave";
 import { writeAudit } from "../audit";
 import { initialsOf } from "../auth/session";
 import { db, type Tx } from "../db";
@@ -77,9 +77,9 @@ export const typeRule = (t: LeaveTypeRow): LeaveTypeRule => ({
   active: t.active,
 });
 
-/** Paid Leave first, then Menstrual Leave, then the rest in the order they were added (sortTypes). */
+/** Paid Leave first, then Unpaid Leave, then Menstrual Leave, then the rest in the order they were added (sortTypes). */
 export const LEAVE_TYPE_ORDER = [{ createdAt: "asc" as const }];
-const rank = (code: string | null) => (code === PAID_CODE ? 0 : code ? 1 : 2);
+const rank = (code: string | null) => (code === PAID_CODE ? 0 : code === UNPAID_CODE ? 1 : code ? 2 : 3);
 export const sortTypes = <T extends { code: string | null }>(types: T[]): T[] => types.sort((a, b) => rank(a.code) - rank(b.code));
 
 /**

@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import { canCancel, dayWord, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_STATUS, LeaveBook, leaveDays, MONTH_NAMES, requestProblem } from "@/lib/leave";
+import { canCancel, dayWord, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_STATUS, LeaveBook, leaveDays, MONTH_NAMES, MONTHLY_LEAVE_LIMIT, requestProblem, uncappedTypes } from "@/lib/leave";
 import { MONTHS_SHORT } from "@/lib/date-input";
 import { applyForLeaveAction, cancelLeaveAction } from "@/server/actions/leave";
 import type { LeaveRequestDto, MyLeaveData } from "@/server/services/leave";
@@ -15,6 +15,7 @@ import { Modal } from "../ui/overlay";
 import { Page, PageHeader } from "../ui/page";
 import { useAction } from "../ui/toast";
 import { SoftButton } from "./leave-requests";
+import { LeavePolicy } from "./leave-policy";
 import { decisionLine } from "./model";
 import { type SummaryCard, SummaryCards } from "./summary-cards";
 
@@ -40,6 +41,8 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
     [data.requests, data.credits, holidays, today],
   );
   const types = useMemo(() => new Map(data.types.map((t) => [t.id, t])), [data.types]);
+  // Menstrual Leave isn't counted toward the 5-days-a-month limit.
+  const uncapped = useMemo(() => uncappedTypes(data.types), [data.types]);
   // Paid Leave first, then the rest, with Menstrual Leave last (as in the design).
   const offered = data.types.filter((t) => t.open).sort((a, b) => Number(isMenstrual(a)) - Number(isMenstrual(b)));
   const paid = data.types.find(isPaidLeave);
@@ -61,6 +64,8 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   const t = offered.find((x) => x.id === form.type) ?? offered.find((x) => !isMenstrual(x)) ?? offered[0] ?? null;
   const menstrual = isMenstrual(t);
   const days = leaveDays(form.from, form.to, holidays).length;
+  const fromMonth = form.from ? `${MONTH_NAMES[Number(form.from.slice(5, 7)) - 1]} ${form.from.slice(0, 4)}` : "";
+  const bookedThatMonth = form.from ? book.monthDays(me.id, form.from.slice(0, 7), uncapped) : 0;
 
   const apply = useAction(applyForLeaveAction, { onSuccess: () => setForm(blank(form.type)), onError: (r) => setError(r.error) });
 
@@ -70,7 +75,7 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   };
 
   const submit = () => {
-    const problem = requestProblem({ employee: me, type: t, from: form.from, to: form.to, reason: form.reason }, book, "self");
+    const problem = requestProblem({ employee: me, type: t, from: form.from, to: form.to, reason: form.reason }, book, "self", uncapped);
     if (problem) return setError(problem);
     void apply.run({ typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason.trim() });
   };
@@ -187,6 +192,11 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
               ? `Menstrual Leave is 1 paid day, credited monthly. Pick a date in ${monthName}.`
               : `${days ? `${dayWord(days)}, Sundays and holidays excluded.` : "No working days selected."} Leave is deducted from your balance once approved.`}
           </span>
+          {!menstrual && fromMonth && (
+            <span className="-mt-1.5 text-[11px] text-muted">
+              At most {MONTHLY_LEAVE_LIMIT} days of leave a month: {dayWord(bookedThatMonth)} booked in {fromMonth}.
+            </span>
+          )}
           <p className="m-0 flex items-center gap-2.5 rounded-[12px] bg-field px-3 py-2.5 text-xs leading-[17px] text-muted">
             <Icon name="email" size={15} className="flex-none text-primary" />
             Your leave request will be sent to the designated approver via email.
@@ -235,6 +245,8 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
           )}
         </section>
       </div>
+
+      <LeavePolicy />
 
       <Modal
         open={!!cancelling}

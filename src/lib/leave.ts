@@ -21,9 +21,27 @@ export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 export const PAID_CODE = "PAID";
 export const PAID_RULE =
   "For everyone: 1 day is credited on the 1st of every month. Unused days carry to the next month, up to 12 a year, and lapse on 31 December; January starts again with 1.";
+export const UNPAID_CODE = "UNPAID";
+export const UNPAID_RULE = "For everyone: up to 20 unpaid days a year, all available from 1 January, each approved by management. They don't carry over: unused days lapse on 31 December.";
 export const MENSTRUAL_CODE = "MENSTRUAL";
 export const MENSTRUAL_RULE =
   "Paid, 1 day credited per month and taken one day at a time in that month. Unused days lapse at month end and do not carry into the next year. Approvers see this only as “Menstrual Leave”.";
+
+/** The company's leave policy, on the employee's Leaves page and the approvers' Leave types tab. */
+export const MONTHLY_LEAVE_LIMIT = 5;
+export const PAID_DAYS_A_YEAR = 12;
+export const UNPAID_DAYS_A_YEAR = 20;
+export const NATIONAL_HOLIDAYS = 11;
+/** Paid and unpaid days together: more than this in a year falls under the poor attendance policy. */
+export const LEAVE_ALLOTMENT = PAID_DAYS_A_YEAR + UNPAID_DAYS_A_YEAR;
+export const LEAVE_POLICY = [
+  `${PAID_DAYS_A_YEAR} paid leaves a year: 1 day is credited on the 1st of each month, and unused days carry to the next month.`,
+  `Up to ${UNPAID_DAYS_A_YEAR} unpaid leaves a year.`,
+  `${NATIONAL_HOLIDAYS} national holidays on top of these. Sundays and holidays aren't counted as leave.`,
+  `At most ${MONTHLY_LEAVE_LIMIT} days of leave a month, each approved by management. Menstrual Leave is separate.`,
+  "No leave encashment: leave not taken by 31 December lapses.",
+  `Taking more than the ${LEAVE_ALLOTMENT + NATIONAL_HOLIDAYS} days allotted (${PAID_DAYS_A_YEAR} paid + ${UNPAID_DAYS_A_YEAR} unpaid + ${NATIONAL_HOLIDAYS} holidays) can lead to termination under the poor attendance policy.`,
+] as const;
 
 /** Colours for new leave types, in order (Menstrual Leave keeps its own purple). */
 export const LEAVE_PALETTE = ["#0E7C86", "#B5446E", "#7A6A1C", "#4B5FBF", "#A8641B", "#2C7A5F"] as const;
@@ -76,6 +94,11 @@ export interface LeaveSpan {
 
 export const isMenstrual = (t: { code: string | null } | null | undefined) => t?.code === MENSTRUAL_CODE;
 export const isPaidLeave = (t: { code: string | null } | null | undefined) => t?.code === PAID_CODE;
+export const isUnpaidLeave = (t: { code: string | null } | null | undefined) => t?.code === UNPAID_CODE;
+/** What a built-in type's "Rules locked" badge explains. */
+export const builtInRule = (t: { code: string | null }) => (isPaidLeave(t) ? PAID_RULE : isUnpaidLeave(t) ? UNPAID_RULE : isMenstrual(t) ? MENSTRUAL_RULE : "");
+/** The types the monthly limit and the yearly allotment leave out: Menstrual Leave, a separate policy. */
+export const uncappedTypes = (types: readonly { id: string; code: string | null }[]): ReadonlySet<string> => new Set(types.filter(isMenstrual).map((t) => t.id));
 
 export const isSunday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay() === 0;
 
@@ -215,6 +238,26 @@ export class LeaveBook {
     return { available, held: this.held(userId, type.id, year), carried: Math.max(0, available - thisMonth), taken, credited, thisMonth, quota: type.quota };
   }
 
+  /** Days pending or approved in month `ym`, of every type but `uncapped` ones: what the monthly limit counts. */
+  monthDays(userId: string, ym: string, uncapped: ReadonlySet<string>): number {
+    let n = 0;
+    for (const s of this.spans) {
+      if (!isLive(s.status) || s.userId !== userId || uncapped.has(s.typeId)) continue;
+      for (const d of this.daysOf(s)) if (d.startsWith(ym)) n++;
+    }
+    return n;
+  }
+
+  /** Approved days in `year` of every type but `uncapped` ones: what the yearly allotment counts. */
+  allotmentTaken(userId: string, year: string, uncapped: ReadonlySet<string>): number {
+    let n = 0;
+    for (const s of this.spans) {
+      if (s.status !== "APPROVED" || s.userId !== userId || uncapped.has(s.typeId)) continue;
+      for (const d of this.daysOf(s)) if (d.startsWith(year)) n++;
+    }
+    return n;
+  }
+
   /** The last day on or before today someone was on approved leave, or "". */
   lastLeave(userId: string): string {
     let last = "";
@@ -245,7 +288,7 @@ export type FiledBy = "approver" | "self";
  * Why a request can't go in, or null when it can. The same checks run on the page and on the server (with the
  * employee's row locked, so two requests can't both take the last day).
  */
-export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "approver"): string | null {
+export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "approver", uncapped: ReadonlySet<string> = new Set()): string | null {
   const t = d.type;
   const self = by === "self";
   if (!t) return self ? "No leave types are set up yet" : "Add a leave type first (Leave types tab)";
@@ -274,6 +317,16 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
   // Balances only go down once leave is approved, but days waiting for a decision can't be asked for twice.
   const { left, held } = book.available(t, d.employee.id);
   if (days > left) return held ? `Only ${dayWord(left)} of ${t.name} left to request: ${dayWord(held)} ${held === 1 ? "is" : "are"} waiting for approval` : `Only ${dayWord(left)} of ${t.name} left`;
+  // Policy: at most 5 days of leave a month, counting what's approved or waiting in that month (Menstrual Leave aside).
+  const byMonth = new Map<string, number>();
+  for (const day of leaveDays(d.from, d.to, book.holidays)) byMonth.set(day.slice(0, 7), (byMonth.get(day.slice(0, 7)) ?? 0) + 1);
+  for (const [ym, n] of byMonth) {
+    const booked = book.monthDays(d.employee.id, ym, uncapped);
+    if (booked + n > MONTHLY_LEAVE_LIMIT) {
+      const month = `${MONTH_NAMES[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+      return `${self ? "You" : d.employee.name} can take up to ${MONTHLY_LEAVE_LIMIT} days of leave a month: ${booked ? `with the ${dayWord(booked)} already booked, ` : ""}this would make ${booked + n} in ${month}`;
+    }
+  }
   if (!self && !d.reason.trim()) return "Add a short reason";
   return null;
 }

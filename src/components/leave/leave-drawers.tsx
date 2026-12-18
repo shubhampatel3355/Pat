@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { dayWord, fmtDays, formatRange, GENDER_LABEL, type Gender, isMenstrual, LEAVE_STATUS, leaveDays, MENSTRUAL_RULE, requestProblem } from "@/lib/leave";
+import { dayWord, fmtDays, formatRange, GENDER_LABEL, type Gender, isMenstrual, LEAVE_STATUS, leaveDays, MENSTRUAL_RULE, requestProblem, uncappedTypes } from "@/lib/leave";
 import { createLeaveRequestAction, setLeaveProfileAction } from "@/server/actions/leave";
 import type { LeaveEmployeeDto, LeaveTypeDto } from "@/server/services/leave";
 import { Avatar, StatusPill } from "../ui/bits";
@@ -67,7 +67,7 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
 
   const submit = () => {
     if (!e) return setError("Pick an employee");
-    const problem = requestProblem({ employee: e, type: t, from: form.from, to: form.to, reason: form.reason }, m.book);
+    const problem = requestProblem({ employee: e, type: t, from: form.from, to: form.to, reason: form.reason }, m.book, "approver", uncappedTypes(types));
     if (problem) return setError(problem);
     void create.run({ userId: e.id, typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason });
   };

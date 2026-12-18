@@ -3,7 +3,7 @@
 import { refresh } from "./refresh";
 import { ok } from "@/lib/action-result";
 import { dateToIso, formatDate, isoDateIST, isoToDate } from "@/lib/dates";
-import { canCancel, dayWord, type FiledBy, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_PALETTE, LeaveBook, leaveDays, type LeaveTypeRule, requestProblem, shortfallAdvice } from "@/lib/leave";
+import { canCancel, dayWord, type FiledBy, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_PALETTE, LeaveBook, leaveDays, type LeaveTypeRule, MENSTRUAL_CODE, requestProblem, shortfallAdvice } from "@/lib/leave";
 import {
   cancelLeaveInputSchema,
   holidayImportSchema,
@@ -86,7 +86,9 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
     if (!typeRow) throw new UserError("That leave type no longer exists. Refresh and try again.");
     const type = typeRule(typeRow);
     const book = await bookFor(tx, employee.id, today);
-    const problem = requestProblem({ employee, type, from: input.from, to: input.to, reason: input.reason }, book, by);
+    // Menstrual Leave isn't counted toward the 5-days-a-month limit.
+    const uncapped = new Set((await tx.leaveType.findMany({ where: { code: MENSTRUAL_CODE }, select: { id: true } })).map((t) => t.id));
+    const problem = requestProblem({ employee, type, from: input.from, to: input.to, reason: input.reason }, book, by, uncapped);
     if (problem) throw new UserError(problem);
 
     const days = leaveDays(input.from, input.to, book.holidays).length;

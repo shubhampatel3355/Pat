@@ -111,6 +111,12 @@ jobs:
           ALTER DEFAULT PRIVILEGES FOR ROLE pm_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO pm_app;
           CREATE SCHEMA pgboss AUTHORIZATION pm_app;
           SQL
+      - name: Job queue access for the specs (CI only, not in docs/DEPLOY.md)
+        env:
+          PGPASSWORD: postgres
+        # The specs connect as the owner, and leave.spec.ts also sends pg-boss jobs and reads their state, in the schema
+        # the app's own role owns.
+        run: psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "GRANT pm_app TO pm_owner;"
       - name: Storage (docs/DEPLOY.md, step 5)
         run: |
           docker run -d --name minio --network host -e MINIO_ROOT_USER=ci-root -e MINIO_ROOT_PASSWORD=ci-root-password \

@@ -436,7 +436,7 @@ enum LeaveStatus {
 
 /// A kind of leave and how it accrues: `monthlyCredit` days each month, up to `annualQuota` a year.
 /// `code` marks the built-in types, whose rules can't be changed: Paid Leave ("PAID", for everyone, credited month by
-/// month in leave_credits) and Menstrual Leave ("MENSTRUAL").
+/// month in leave_credits), Unpaid Leave ("UNPAID", for everyone, 20 days a year) and Menstrual Leave ("MENSTRUAL").
 model LeaveType {
   id            String   @id @default(uuid(7)) @db.Uuid
   code          String?  @unique

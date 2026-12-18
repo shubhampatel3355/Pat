@@ -40,8 +40,18 @@ the database are run from the Postgres resource's **Terminal** in Coolify (`psql
 - **Leave types**: Leave Management → **Leave types** → **Add leave type** (name, annual quota, monthly credit,
   carry-forward, paid, who it's for). It's on as soon as it's saved, and every employee it applies to sees it on
   Leaves. The switch on its card turns it off: no new requests, while its history, balances and pending requests stay.
-  A type with requests can't be deleted; turn it off instead. Paid Leave and Menstrual Leave are built in and their
-  rules are fixed.
+  A type with requests can't be deleted; turn it off instead. Paid Leave, Unpaid Leave and Menstrual Leave are built in
+  and their rules are fixed.
+- **Company leave policy** (handbook section 3, shown on Leaves and on the Leave types tab): 12 paid leaves and up to
+  20 unpaid leaves a year, plus 11 national holidays (enter them under Holidays); no encashment, and unused leave lapses
+  on 31 December. The app enforces:
+  - **At most 5 days of leave a month**, counting pending and approved days of every type except Menstrual Leave, on
+    the employee's form and the approver's **New request** alike. A request across two months is checked month by month.
+  - **Unpaid Leave** (everyone): all 20 days available from 1 January, not carried over. It's marked unpaid; Payroll
+    doesn't deduct it by itself, so take it into account when running payroll.
+  - **Over the allotment**: anyone with more than 32 approved days in a year (12 paid + 20 unpaid; Menstrual Leave and
+    holidays don't count) gets an **Over 32** badge in **Who has taken leave**, and "Yes" in the CSV's last column. What
+    happens next (the poor attendance policy) is for management to decide; the app doesn't act on it.
 - **Paid Leave** (everyone, whatever their gender): 1 day is credited on the 1st of every month, from the month someone
   joined (their date of joining in Teams). Unused days carry to the next month, up to 12 a year, and lapse on
   31 December; January starts again with 1 day. Only days already credited can be requested.

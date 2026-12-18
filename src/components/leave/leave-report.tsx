@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { formatDate } from "@/lib/dates";
-import { fmtDays, GENDER_LABEL, MONTH_NAMES, toCsv } from "@/lib/leave";
+import { fmtDays, GENDER_LABEL, LEAVE_ALLOTMENT, MONTH_NAMES, toCsv, uncappedTypes } from "@/lib/leave";
 import type { LeaveEmployeeDto } from "@/server/services/leave";
 import { Avatar } from "../ui/bits";
 import { Button } from "../ui/button";
@@ -33,7 +33,11 @@ interface ReportRow {
   cells: Map<string, Cell>;
   total: number;
   last: string;
+  /** More paid and unpaid leave taken in the year than the policy allots (poor attendance). */
+  over: boolean;
 }
+
+const OVER_TIP = `Over the ${LEAVE_ALLOTMENT} days of leave allotted a year (12 paid + 20 unpaid): the poor attendance policy applies`;
 
 type SortKey = string;
 
@@ -47,6 +51,8 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
   const [sort, setSort] = useState<{ k: SortKey; d: 1 | -1 }>({ k: "name", d: 1 });
   // Types that are turned off and were never used would only add empty columns.
   const types = useMemo(() => m.data.types.filter((t) => t.active || t.used), [m.data.types]);
+  // Menstrual Leave isn't counted toward the yearly allotment.
+  const uncapped = useMemo(() => uncappedTypes(m.data.types), [m.data.types]);
 
   const years = useMemo(() => {
     const ys = new Set([thisYear, String(Number(thisYear) - 1), ...m.data.requests.map((r) => r.from.slice(0, 4))]);
@@ -71,7 +77,7 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
       }
       const total = f.type === "All" ? [...cells.values()].reduce((n, c) => n + c.taken, 0) : (cells.get(f.type)?.taken ?? 0);
       if (f.type !== "All" && total === 0) continue;
-      out.push({ e, cells, total, last: m.book.lastLeave(e.id) });
+      out.push({ e, cells, total, last: m.book.lastLeave(e.id), over: m.book.allotmentTaken(e.id, f.year, uncapped) > LEAVE_ALLOTMENT });
     }
     const value = (r: ReportRow): string | number => {
       if (sort.k === "name") return r.e.name;
@@ -89,7 +95,7 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
       const by = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
       return by * sort.d || a.e.name.localeCompare(b.e.name);
     });
-  }, [m, f, needle, prefix, isCurrent, types, sort]);
+  }, [m, f, needle, prefix, isCurrent, types, uncapped, sort]);
 
   const period = `${f.month === "All" ? "" : `${MONTH_NAMES[Number(f.month) - 1]} `}${f.year}`;
   const grid = `minmax(190px,1.3fr) 76px 108px ${types.length ? `repeat(${types.length * 2},62px) ` : ""}92px 124px`;
@@ -110,7 +116,7 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
   const sortBy = (k: SortKey) => setSort((s) => (s.k === k ? { k, d: s.d === 1 ? -1 : 1 } : { k, d: ["name", "gender", "dept"].includes(k) ? 1 : -1 }));
 
   const exportCsv = () => {
-    const head = ["Employee", "Gender", "Department", ...types.flatMap((t) => [`${t.name} taken`, `${t.name} balance`]), "Total days taken", "Last leave date"];
+    const head = ["Employee", "Gender", "Department", ...types.flatMap((t) => [`${t.name} taken`, `${t.name} balance`]), "Total days taken", "Last leave date", `Over the ${LEAVE_ALLOTMENT}-day allotment`];
     const body = rows.map((r) => [
       r.e.name,
       r.e.gender ? GENDER_LABEL[r.e.gender] : "",
@@ -121,6 +127,7 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
       }),
       fmtDays(r.total),
       r.last,
+      r.over ? "Yes" : "",
     ]);
     const url = URL.createObjectURL(new Blob([toCsv([head, ...body])], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -240,8 +247,9 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
                   </span>,
                 ];
               })}
-              <span role="cell" className="text-center font-medium">
+              <span role="cell" className="flex flex-col items-center justify-center gap-0.5 text-center font-medium" title={r.over ? OVER_TIP : undefined}>
                 {fmtDays(r.total)}
+                {r.over && <span className="rounded-pill bg-[rgba(201,60,55,.14)] px-1.5 text-[10px] font-medium leading-4 text-danger-ink">Over {LEAVE_ALLOTMENT}</span>}
               </span>
               <span role="cell" className="text-center">
                 {r.last ? formatDate(r.last) : "—"}
