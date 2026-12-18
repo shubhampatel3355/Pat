@@ -41,6 +41,7 @@ async function main() {
     await prisma.$executeRaw`DELETE FROM settings WHERE key IN ('tally.books', 'tally.agent')`;
     // Contracts & Vault: no folders yet. Sana's uploads take up all but 10 KB of her 2 GB: her demo files and one big one
     // (a record only: there's no such file in storage), for vault-folders.spec.ts.
+    await prisma.$executeRaw`UPDATE files SET deleted_at = now() WHERE vault_folder_id IS NOT NULL AND deleted_at IS NULL`;
     await prisma.$executeRaw`DELETE FROM vault_folders`;
     await prisma.$executeRaw`DELETE FROM files WHERE storage_key = 'e2e/storage-filler.zip'`;
     await prisma.$executeRaw`

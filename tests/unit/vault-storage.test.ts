@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { noRoomFor, storageFree, storageLevel, storageLevelReached, storageMessage, storagePercent } from "@/lib/storage-quota";
 import { formatBytes } from "@/lib/upload-client";
-import { depthOf, descendantIds, folderNameProblem, heightOf, inTreeOrder, pathTo, rollUp, sameFolderName } from "@/lib/vault-tree";
+import { folderNameProblem, renamedFile, sameFolderName, splitFileName } from "@/lib/vault-names";
 
 const GB = 1e9;
 const at = (usedBytes: number) => ({ usedBytes, quotaBytes: 2 * GB });
@@ -54,49 +54,24 @@ describe("each person's storage", () => {
   });
 });
 
-describe("vault folders", () => {
-  //   Leases ─ 2026 ─ Signed
-  //          └ 2025
-  //   KYC
-  const folders = [
-    { id: "leases", parentId: null, name: "Leases" },
-    { id: "2026", parentId: "leases", name: "2026" },
-    { id: "signed", parentId: "2026", name: "Signed" },
-    { id: "2025", parentId: "leases", name: "2025" },
-    { id: "kyc", parentId: null, name: "KYC" },
-  ];
-
-  it("know what's inside each, how deep each sits and the path to it", () => {
-    expect(descendantIds(folders, "leases").sort()).toEqual(["2025", "2026", "signed"]);
-    expect(descendantIds(folders, "kyc")).toEqual([]);
-    expect(pathTo(folders, "signed").map((f) => f.name)).toEqual(["Leases", "2026", "Signed"]);
-    expect(depthOf(folders, "signed")).toBe(3);
-    expect(heightOf(folders, "leases")).toBe(2);
-    expect(heightOf(folders, "signed")).toBe(0);
-  });
-
-  it("list in reading order for Move: each folder followed by its own, by name", () => {
-    expect(inTreeOrder(folders).map(({ folder, depth }) => `${"-".repeat(depth)}${folder.name}`)).toEqual(["KYC", "Leases", "-2025", "-2026", "--Signed"]);
-  });
-
-  it("count everything inside them: files, size and subfolders", () => {
-    const direct = new Map([
-      ["signed", { files: 2, bytes: 3_000_000, updated: new Date("2026-12-10") }],
-      ["2025", { files: 1, bytes: 1_000_000, updated: new Date("2026-11-02") }],
-      ["leases", { files: 1, bytes: 500_000, updated: null }],
-    ]);
-    const totals = rollUp(folders, direct);
-    expect(totals.get("leases")).toEqual({ files: 4, bytes: 4_500_000, folders: 3, updated: new Date("2026-12-10") });
-    expect(totals.get("2026")).toEqual({ files: 2, bytes: 3_000_000, folders: 1, updated: new Date("2026-12-10") });
-    expect(totals.get("kyc")).toEqual({ files: 0, bytes: 0, folders: 0, updated: null });
-  });
-
-  it("take names people would type, and spot the same name twice", () => {
+describe("names in the vault", () => {
+  it("take folder names people would type, and spot the same name twice", () => {
     expect(folderNameProblem("Lease agreements 2026")).toBeNull();
     expect(folderNameProblem("  ")).toBe("Give the folder a name");
     expect(folderNameProblem("a/b")).toMatch(/can't contain/);
     expect(folderNameProblem("x".repeat(81))).toBe("Use at most 80 characters");
     expect(sameFolderName("Leases", " leases ")).toBe(true);
     expect(sameFolderName("Leases", "Leases 2026")).toBe(false);
+  });
+
+  it("rename a file's name and keep its extension, so its type can't change", () => {
+    expect(splitFileName("Lease (signed).pdf")).toEqual({ base: "Lease (signed)", ext: ".pdf" });
+    expect(splitFileName("README")).toEqual({ base: "README", ext: "" });
+    expect(splitFileName(".env")).toEqual({ base: ".env", ext: "" });
+    expect(renamedFile("Lease (signed).pdf", " Prestige lease 2026 ")).toEqual({ name: "Prestige lease 2026.pdf" });
+    // Typing an extension doesn't change the type: the real one is kept after it.
+    expect(renamedFile("scan.pdf", "scan.exe")).toEqual({ name: "scan.exe.pdf" });
+    expect(renamedFile("scan.pdf", "  ")).toEqual({ problem: "Give the file a name" });
+    expect(renamedFile("scan.pdf", "a:b")).toEqual({ problem: expect.stringMatching(/can't contain/) });
   });
 });

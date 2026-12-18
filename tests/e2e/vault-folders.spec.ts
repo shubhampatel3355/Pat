@@ -7,70 +7,69 @@ test.beforeEach(async ({ page, baseURL }) => skipIntro(page, baseURL!));
 const text = (name: string, bytes: number) => ({ name, mimeType: "text/plain", buffer: Buffer.alloc(bytes, "a") });
 const storageBar = (page: Page) => page.getByRole("progressbar", { name: "Storage used" });
 const used = async (page: Page) => Number(await storageBar(page).getAttribute("aria-valuenow"));
-const folderLink = (page: Page, name: string) => page.getByRole("list", { name: "Folders" }).getByRole("link", { name: new RegExp(`^${name}\\b`) });
+const card = (page: Page, name: string) => page.getByRole("list", { name: "Folders" }).getByRole("link", { name: new RegExp(`\\b${name}\\b`) });
 
-async function newFolder(page: Page, name: string, owner?: string) {
-  await page.getByRole("button", { name: "New folder" }).click();
-  const dialog = page.getByRole("dialog", { name: "New folder" });
+async function createFolder(page: Page, name: string) {
+  // The last dialog has finished closing (its own "Create folder" button goes with it).
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Create folder" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create folder" });
   await dialog.getByLabel("Folder name").fill(name);
-  if (owner) await dialog.getByLabel("Whose documents").selectOption({ label: owner });
   await dialog.getByRole("button", { name: "Create folder" }).click();
 }
 
-test("folders in Contracts & Vault: make, rename, organise and delete them, and the storage bar keeps up", async ({ page }) => {
+test("folders beside the sections on Contracts & Vault: create, fill, rename and delete them, and the storage bar keeps up", async ({ page }) => {
   await signIn(page, E2E.admin.email, E2E.admin.password);
-  await page.goto("/vault/client");
+  await page.goto("/vault");
   const before = await used(page);
 
-  await newFolder(page, "Leases");
-  await expect(page.getByText("Folder “Leases” made")).toBeVisible();
-  await folderLink(page, "Leases").click();
-  await expect(page.getByRole("heading", { name: "Leases" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Client Documents" })).toBeVisible();
-  await newFolder(page, "2026");
-  await expect(folderLink(page, "2026")).toBeVisible();
+  await createFolder(page, "Leases");
+  await expect(page.getByText("Folder “Leases” created")).toBeVisible();
+  await expect(card(page, "Leases")).toContainText("0 files");
+  await createFolder(page, "Board papers");
+  await expect(card(page, "Board papers")).toBeVisible();
+  // One name per person.
+  await createFolder(page, "leases");
+  await expect(page.getByText("There's already a folder called “leases”")).toBeVisible();
+  await page.getByRole("dialog", { name: "Create folder" }).getByRole("button", { name: "Cancel" }).click();
 
-  // Uploading into the folder: the storage bar takes it in at once, without reloading.
+  // Inside a folder: files only, no folders.
+  await card(page, "Leases").click();
+  await expect(page.getByRole("heading", { name: "Leases" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /folder/i })).toHaveCount(0);
   await page.locator('input[type="file"][aria-label="Files to upload to Leases"]').setInputFiles([text("lease-2026.txt", 3000)]);
   await expect(page.getByRole("table", { name: "Leases files" }).getByText("lease-2026.txt")).toBeVisible();
   await expect(storageBar(page)).toHaveAttribute("aria-valuenow", String(before + 3000));
 
-  // Rename the subfolder; a second folder of the same name in one place isn't allowed.
-  await page.getByRole("button", { name: "More for 2026" }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
-  const rename = page.getByRole("dialog", { name: "Rename folder" });
-  await rename.getByLabel("Folder name").fill("Signed 2026");
+  // Renaming a file keeps its type.
+  await page.getByRole("button", { name: "Rename lease-2026.txt" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename file" });
+  await expect(rename).toContainText(".txt");
+  await rename.getByLabel("File name").fill("Prestige lease");
   await rename.getByRole("button", { name: "Rename" }).click();
-  await expect(folderLink(page, "Signed 2026")).toBeVisible();
-  await newFolder(page, "signed 2026");
-  await expect(page.getByText("There's already a folder called “signed 2026” here")).toBeVisible();
-  await page.getByRole("dialog", { name: "New folder" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("table", { name: "Leases files" }).getByText("Prestige lease.txt")).toBeVisible();
 
-  // Organise: the file goes into the subfolder.
-  await page.getByRole("button", { name: "Move lease-2026.txt" }).click();
-  const move = page.getByRole("dialog", { name: "Move lease-2026.txt" });
-  await move.getByRole("radio", { name: /Signed 2026/ }).click();
-  await move.getByRole("button", { name: "Move here" }).click();
-  await expect(page.getByText("Moved lease-2026.txt to “Signed 2026”")).toBeVisible();
-  await expect(page.getByRole("table", { name: "Leases files" }).getByText("lease-2026.txt")).toHaveCount(0);
-  await folderLink(page, "Signed 2026").click();
-  await expect(page.getByRole("table", { name: "Signed 2026 files" }).getByText("lease-2026.txt")).toBeVisible();
+  // The card shows what's in it.
+  await page.getByRole("link", { name: "‹ Contracts & Vault" }).click();
+  await expect(card(page, "Leases")).toContainText("1 file");
+  await expect(card(page, "Leases")).toContainText("3 KB");
+  await expect(card(page, "Leases")).toContainText("Updated");
 
-  // Deleting a folder takes what's in it, and frees the storage.
-  await page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Leases" }).click();
   await page.getByRole("button", { name: "More for Leases" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
-  await expect(page.getByRole("dialog", { name: "Delete Leases?" })).toContainText("1 folder and 1 file");
-  await page.getByRole("button", { name: "Delete folder" }).click();
-  await expect(page.getByText("Deleted “Leases” and its 1 file")).toBeVisible();
-  await expect(page).toHaveURL(/\/vault\/client$/);
-  await expect(folderLink(page, "Leases")).toHaveCount(0);
-  await expect(storageBar(page)).toHaveAttribute("aria-valuenow", String(before));
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const renameFolder = page.getByRole("dialog", { name: "Rename folder" });
+  await renameFolder.getByLabel("Folder name").fill("Lease agreements");
+  await renameFolder.getByRole("button", { name: "Rename" }).click();
+  await expect(card(page, "Lease agreements")).toBeVisible();
 
-  // Employee Documents: someone who files everyone's documents makes a folder for one person.
-  await page.goto("/vault/employee");
-  await newFolder(page, "HR letters", "Neha Sharma");
-  await expect(folderLink(page, "HR letters")).toContainText("Neha Sharma");
+  // Deleting a folder takes its files, and frees the storage.
+  await page.getByRole("button", { name: "More for Lease agreements" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete Lease agreements?" })).toContainText("1 file");
+  await page.getByRole("button", { name: "Delete folder" }).click();
+  await expect(page.getByText("Deleted “Lease agreements” and its 1 file")).toBeVisible();
+  await expect(card(page, "Lease agreements")).toHaveCount(0);
+  await expect(storageBar(page)).toHaveAttribute("aria-valuenow", String(before));
 });
 
 test("each person has 2 GB: warnings near the limit, and no uploads past it, on the page and on the server", async ({ page }) => {
@@ -80,12 +79,11 @@ test("each person has 2 GB: warnings near the limit, and no uploads past it, on 
   const meter = page.getByRole("region", { name: "Your storage" });
   await expect(meter.getByRole("alert")).toContainText("You've used 99% of your 2 GB storage. Delete files you no longer need");
   await expect(meter).toContainText("10 KB");
+  // An admin's folders aren't hers to see.
+  await expect(card(page, "Board papers")).toHaveCount(0);
 
   await page.goto("/vault/employee");
   await expect(page.getByText("Site survey photos (archive).zip")).toBeVisible();
-  // Another employee's folders aren't hers to see.
-  await expect(folderLink(page, "HR letters")).toHaveCount(0);
-
   // Too big for what's left: the page says so before sending it, and the server refuses it anyway.
   await page.locator('input[type="file"][aria-label="Files to upload to Employee Documents"]').setInputFiles([text("big.txt", 20_000)]);
   await expect(page.getByText("This file needs 20 KB, but only 10 KB of your 2 GB is free. Delete files you no longer need to free up space.")).toBeVisible();
@@ -95,8 +93,9 @@ test("each person has 2 GB: warnings near the limit, and no uploads past it, on 
   expect(((await refused.json()) as { errors: string[] }).errors[0]).toMatch(/^big\.txt: This file needs 20 KB, but only 10 KB/);
 
   // Her own folder, and what fits.
-  await newFolder(page, "Payslips");
-  await folderLink(page, "Payslips").click();
+  await page.goto("/vault");
+  await createFolder(page, "Payslips");
+  await card(page, "Payslips").click();
   await page.locator('input[type="file"][aria-label="Files to upload to Payslips"]').setInputFiles([text("november.txt", 4000)]);
   await expect(page.getByRole("table", { name: "Payslips files" }).getByText("november.txt")).toBeVisible();
   await page.locator('input[type="file"][aria-label="Files to upload to Payslips"]').setInputFiles([text("december.txt", 6000)]);
@@ -110,11 +109,18 @@ test("each person has 2 GB: warnings near the limit, and no uploads past it, on 
   expect(((await full.json()) as { error: string }).error).toMatch(/^Your storage is full/);
 
   // Deleting frees the space at once.
-  await page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Employee Documents" }).click();
+  await page.goto("/vault/employee");
   await page.getByRole("button", { name: "Delete Site survey photos (archive).zip" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   // What's left is her other files: a few KB.
   await expect.poll(() => used(page)).toBeLessThan(100_000);
   await expect(page.getByRole("region", { name: "Your storage" }).getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Upload" })).toBeEnabled();
+});
+
+test("someone who sees everyone's documents sees each person's folders, marked as theirs", async ({ page }) => {
+  await signIn(page, E2E.admin.email, E2E.admin.password);
+  await page.goto("/vault");
+  await expect(card(page, "Payslips")).toContainText("Sana Khan");
+  await expect(card(page, "Payslips")).toContainText("2 files");
 });

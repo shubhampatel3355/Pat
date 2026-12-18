@@ -7,7 +7,7 @@ import { getApiUser } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { can } from "@/server/policy";
 import { bdScope, followUpScope, invoiceScope, taskScope, wipScope } from "@/server/policy/scopes";
-import { searchableFiles, SLUG_BY_FOLDER } from "@/server/services/vault";
+import { ownFolderFiles, searchableFiles, SLUG_BY_FOLDER } from "@/server/services/vault";
 
 /** ⌘K search. Every group is permission-scoped server-side. */
 export async function GET(req: NextRequest) {
@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
       select: { id: true, contactName: true, note: true, dueAt: true },
     }),
     db.file.findMany({
-      where: { AND: [searchableFiles(user), { name: contains }] },
+      where: { AND: [{ OR: [searchableFiles(user), ownFolderFiles(user)] }, { name: contains }] },
       take: 5,
       orderBy: { createdAt: "desc" },
       select: { id: true, name: true, sizeBytes: true, folder: { select: { key: true, name: true } }, vaultFolder: { select: { id: true, name: true } } },
@@ -98,15 +98,10 @@ export async function GET(req: NextRequest) {
       label: "Documents",
       items: files.flatMap((f) =>
         f.folder
-          ? [
-              {
-                label: f.name,
-                meta: f.vaultFolder ? `${f.folder.name} › ${f.vaultFolder.name}` : f.folder.name,
-                href: `/vault/${SLUG_BY_FOLDER[f.folder.key]}?${f.vaultFolder ? `folder=${f.vaultFolder.id}&` : ""}fresh=${f.id}`,
-                icon: "vault",
-              },
-            ]
-          : [],
+          ? [{ label: f.name, meta: f.folder.name, href: `/vault/${SLUG_BY_FOLDER[f.folder.key]}?fresh=${f.id}`, icon: "vault" }]
+          : f.vaultFolder
+            ? [{ label: f.name, meta: f.vaultFolder.name, href: `/vault/${f.vaultFolder.id}?fresh=${f.id}`, icon: "vault" }]
+            : [],
       ),
     },
   ].filter((g) => g.items.length);

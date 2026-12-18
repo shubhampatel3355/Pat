@@ -5,7 +5,7 @@ import { writeAudit } from "../audit";
 import { db } from "../db";
 import { env } from "../env";
 import { logger } from "../logger";
-import { can, type SessionUser } from "../policy";
+import { can, has, type SessionUser } from "../policy";
 import type { RequestMeta } from "../request";
 import { scanBuffer } from "../storage/clamav";
 import { storage } from "../storage";
@@ -34,6 +34,7 @@ interface FileAccessRow {
   ownerUserId: string | null;
   uploadedById: string;
   invoiceId: string | null;
+  vaultFolderId: string | null;
   invoice?: { createdById: string; brokers: { userId: string | null }[] } | null;
 }
 
@@ -45,16 +46,25 @@ function invoiceResource(f: FileAccessRow) {
   };
 }
 
+/**
+ * Someone's own folder (made on the main Contracts & Vault page) is like Employee Documents: theirs, and seen by people
+ * with "All employee documents". Its files are the folder owner's (`ownerUserId`).
+ */
+export const canSeeOwnFolder = (user: SessionUser, ownerUserId: string | null) => ownerUserId === user.id || has(user, "vault.employee_all");
+
 // Invoice attachments are filed under Client Documents but follow the invoice permissions, not the folder's.
 export function canViewFile(user: SessionUser, f: FileAccessRow): boolean {
   if (f.invoiceId) return can(user, "view", invoiceResource(f));
   if (f.folder) return can(user, "view", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId });
+  if (f.vaultFolderId) return canSeeOwnFolder(user, f.ownerUserId);
   return user.role === "OWNER" || user.role === "ADMIN";
 }
 
+/** Deleting, and renaming, a file: whoever uploaded it, or anyone's with "Delete anyone's documents" (where they see it). */
 export function canDeleteFile(user: SessionUser, f: FileAccessRow): boolean {
   if (f.invoiceId) return can(user, "create", invoiceResource(f));
   if (f.folder) return can(user, "delete", { type: "vault", folder: f.folder.key, ownerUserId: f.ownerUserId, uploadedById: f.uploadedById });
+  if (f.vaultFolderId) return canSeeOwnFolder(user, f.ownerUserId) && (f.uploadedById === user.id || has(user, "vault.delete_any"));
   return user.role === "OWNER";
 }
 
@@ -63,7 +73,7 @@ export async function findFile(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   return db.file.findFirst({
     where: { id, deletedAt: null },
-    include: { folder: { select: { key: true, name: true } }, invoice: { select: { createdById: true, brokers: { select: { userId: true } } } } },
+    include: { folder: { select: { key: true, name: true } }, vaultFolder: { select: { name: true } }, invoice: { select: { createdById: true, brokers: { select: { userId: true } } } } },
   });
 }
 
@@ -93,8 +103,8 @@ interface SaveInput {
   folderKey: FolderKey | null;
   ownerUserId: string | null;
   invoiceId: string | null;
-  /** A vault folder within `folderKey` (checked by the caller); null for the section's top level. */
-  vaultFolderId?: string | null;
+  /** Someone's own folder (checked by the caller), with `folderKey` null. */
+  vaultFolder?: { id: string; name: string } | null;
 }
 
 /** A refusal for want of space, raised inside the transaction (the stored object is then removed). */
@@ -104,7 +114,7 @@ class NoRoomError extends Error {}
  * Validates, scans and stores one upload within the uploader's storage, then records it (and an audit entry). The
  * room left is checked before the file is read, and again under a per-person lock as it is recorded.
  */
-export async function saveUpload({ user, meta, file, folderKey, ownerUserId, invoiceId, vaultFolderId = null }: SaveInput): Promise<FileDto> {
+export async function saveUpload({ user, meta, file, folderKey, ownerUserId, invoiceId, vaultFolder = null }: SaveInput): Promise<FileDto> {
   const maxBytes = env().UPLOAD_MAX_MB * 1024 * 1024;
   if (file.size === 0) throw new UploadError(`${file.name} is empty`);
   if (file.size > maxBytes) throw new UploadError(`${file.name} is larger than ${env().UPLOAD_MAX_MB} MB`);
@@ -132,7 +142,8 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
   if (folderKey && !folder) throw new UploadError("Unknown folder");
 
   const sha256 = createHash("sha256").update(buf).digest("hex");
-  const storageKey = `${folderKey?.toLowerCase().replace(/_/g, "-") ?? "attachments"}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${type.ext}`;
+  const prefix = folderKey ? folderKey.toLowerCase().replace(/_/g, "-") : vaultFolder ? "own-folders" : "attachments";
+  const storageKey = `${prefix}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${type.ext}`;
   await storage().put(storageKey, buf, type.mime);
 
   let row;
@@ -144,7 +155,7 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
       const created = await tx.file.create({
         data: {
           folderId: folder?.id ?? null,
-          vaultFolderId,
+          vaultFolderId: vaultFolder?.id ?? null,
           name,
           storageKey,
           sizeBytes: buf.length,
@@ -161,20 +172,21 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
           folder: { select: { key: true } },
           invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
         },
-    });
-    await writeAudit(tx, {
-      actor: user,
-      module: invoiceId ? "Invoices" : "Vault",
-      action: "create",
-      text: `${user.name} uploaded ${name}${folder ? ` to ${folder.name}` : ""}`,
-      entityType: "File",
-      entityId: created.id,
-      after: { name, sizeBytes: buf.length, mime: type.mime, folder: folderKey, ownerUserId, invoiceId },
-      meta,
-      visibility: ownerUserId ? "RESTRICTED" : "PRIVATE",
-      subjectUserIds: ownerUserId ? [ownerUserId] : [],
-    });
-    return created;
+      });
+      const where = folder?.name ?? vaultFolder?.name;
+      await writeAudit(tx, {
+        actor: user,
+        module: invoiceId ? "Invoices" : "Vault",
+        action: "create",
+        text: `${user.name} uploaded ${name}${where ? ` to ${where}` : ""}`,
+        entityType: "File",
+        entityId: created.id,
+        after: { name, sizeBytes: buf.length, mime: type.mime, folder: folderKey, vaultFolderId: vaultFolder?.id ?? null, ownerUserId, invoiceId },
+        meta,
+        visibility: ownerUserId ? "RESTRICTED" : "PRIVATE",
+        subjectUserIds: ownerUserId ? [ownerUserId] : [],
+      });
+      return created;
     });
   } catch (err) {
     // Nothing points at the stored object any more.
@@ -199,6 +211,7 @@ export function toFileDto(
     ownerUserId: string | null;
     uploadedById: string;
     invoiceId: string | null;
+    vaultFolderId: string | null;
     invoice?: { createdById: string; brokers: { userId: string | null }[] } | null;
     uploadedBy: { name: string };
     owner: { name: string } | null;

@@ -31,10 +31,10 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/files/[id]">)
       actor: user,
       module: file.invoiceId ? "Invoices" : "Vault",
       action: "delete",
-      text: `${user.name} deleted ${file.name}${file.folder ? ` from ${file.folder.name}` : ""}`,
+      text: `${user.name} deleted ${file.name}${file.folder || file.vaultFolder ? ` from ${(file.folder ?? file.vaultFolder)!.name}` : ""}`,
       entityType: "File",
       entityId: file.id,
-      before: { name: file.name, folder: file.folder?.key, ownerUserId: file.ownerUserId },
+      before: { name: file.name, folder: file.folder?.key, vaultFolderId: file.vaultFolderId, ownerUserId: file.ownerUserId },
       meta: metaFromHeaders(req.headers),
     });
   });

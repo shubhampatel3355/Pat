@@ -138,8 +138,9 @@ virus-scanned when `CLAMAV_HOST` is set, and stored in S3/MinIO; downloads are 6
 rest" when it is on. Employee Documents are visible to the employee they belong to and to people with
 *All employee documents*.
 
-Folders can be made inside each vault section, to any depth, by anyone who may upload there; renaming, moving and
-deleting a folder follows the rule for deleting files (their own, or anyone's with *Delete anyone's documents*). Each
+Anyone can make folders on the main Contracts & Vault page, beside the sections (folders don't go inside folders). A
+folder is theirs, like Employee Documents: people with *All employee documents* see it too. Renaming or deleting a
+folder, and renaming or deleting a file, is for its owner or uploader, or anyone with *Delete anyone's documents*. Each
 person may upload up to `STORAGE_QUOTA_GB` (2 GB by default): the vault shows how much they've used, warns at 80% and
 90%, and the server refuses uploads that wouldn't fit.
 

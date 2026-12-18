@@ -8,7 +8,8 @@ import { isSameOrigin, metaFromHeaders } from "@/server/request";
 import { storageLevel, storageMessage } from "@/lib/storage-quota";
 import { saveUpload, UploadError, type FileDto } from "@/server/services/files";
 import { noteStorageLevel, storageUsage } from "@/server/services/storage-usage";
-import { canSeeVaultFolder, findVaultFolder } from "@/server/services/vault";
+import { canSeeOwnFolder } from "@/server/services/files";
+import { findVaultFolder } from "@/server/services/vault";
 
 const fieldsSchema = z.object({
   folder: z.enum(["PM_DOCUMENTS", "CLIENT_DOCUMENTS", "EMPLOYEE_DOCUMENTS"]).nullable(),
@@ -20,8 +21,9 @@ const fieldsSchema = z.object({
 const MAX_FILES = 10;
 
 /**
- * Multipart upload: `files` (1–10), plus `folder`, optional `ownerUserId` (Employee Documents), `vaultFolderId` (a folder
- * in it) or `invoiceId`. Each file must fit in the uploader's storage; the reply says how much they now use.
+ * Multipart upload: `files` (1–10), plus `folder` (a section) with optional `ownerUserId` (Employee Documents), or
+ * `vaultFolderId` (someone's own folder), or `invoiceId`. Each file must fit in the uploader's storage; the reply says
+ * how much they now use.
  */
 export async function POST(req: Request) {
   if (!isSameOrigin(req.headers)) return Response.json({ error: "Request blocked (cross-site)." }, { status: 403 });
@@ -57,17 +59,19 @@ export async function POST(req: Request) {
   let { folder, ownerUserId } = parsed.data;
   const { invoiceId, vaultFolderId } = parsed.data;
 
-  // Into a vault folder: its section, and in Employee Documents, whose documents it holds.
+  // Into someone's own folder: theirs, or anyone's with "All employee documents" (like Employee Documents).
+  let vaultFolder: { id: string; name: string } | null = null;
   if (vaultFolderId) {
     const vf = await findVaultFolder(vaultFolderId);
-    if (invoiceId || !vf || !canSeeVaultFolder(user, vf)) return Response.json({ error: "That folder is no longer there." }, { status: 404 });
-    if (folder && folder !== vf.section) return Response.json({ error: "Invalid upload target." }, { status: 400 });
-    folder = vf.section;
+    if (invoiceId || folder || !vf || !canSeeOwnFolder(user, vf.ownerUserId)) return Response.json({ error: "That folder is no longer there." }, { status: 404 });
+    vaultFolder = { id: vf.id, name: vf.name };
     ownerUserId = vf.ownerUserId;
   }
 
   // Authorisation
-  if (invoiceId) {
+  if (vaultFolder) {
+    // Checked above.
+  } else if (invoiceId) {
     const invoice = await db.invoice.findUnique({ where: { id: invoiceId }, select: { id: true, createdById: true, brokers: { select: { userId: true } } } });
     if (!invoice) return Response.json({ error: "Invoice not found." }, { status: 404 });
     if (!can(user, "create", { type: "invoice", createdById: invoice.createdById, brokerUserIds: invoice.brokers.flatMap((b) => (b.userId ? [b.userId] : [])) })) {
@@ -98,7 +102,7 @@ export async function POST(req: Request) {
   const errors: string[] = [];
   for (const file of files) {
     try {
-      saved.push(await saveUpload({ user, meta, file, folderKey: folder, ownerUserId, invoiceId, vaultFolderId }));
+      saved.push(await saveUpload({ user, meta, file, folderKey: folder, ownerUserId, invoiceId, vaultFolder }));
     } catch (err) {
       errors.push(err instanceof UploadError ? err.message : `${file.name} could not be uploaded`);
     }

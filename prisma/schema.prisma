@@ -885,7 +885,7 @@ model File {
   ownerUserId   String?    @map("owner_user_id") @db.Uuid
   invoiceId     String?    @map("invoice_id") @db.Uuid
   uploadedById  String     @map("uploaded_by_id") @db.Uuid
-  /// The vault folder it's in, within its section; null at the section's top level (and for invoice attachments).
+  /// A file in someone's own folder (made on the main Contracts & Vault page): that folder, and folderId is null.
   vaultFolderId String?    @map("vault_folder_id") @db.Uuid
   scanStatus    ScanStatus @default(SKIPPED) @map("scan_status")
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -907,26 +907,22 @@ model File {
   @@map("files")
 }
 
-/// A folder made in the vault, inside one of its sections (Pat Michaels, Client or Employee Documents) or inside another
-/// folder of the same section. In Employee Documents it belongs to one employee's documents, like the files in it.
+/// A folder someone made on the main Contracts & Vault page, beside the sections (Pat Michaels, Client and Employee
+/// Documents). Like Employee Documents, it is theirs: they see it, and so do people with "All employee documents".
+/// Folders don't go inside one another.
 model VaultFolder {
-  id          String    @id @default(uuid(7)) @db.Uuid
-  section     FolderKey
-  parentId    String?   @map("parent_id") @db.Uuid
+  id          String   @id @default(uuid(7)) @db.Uuid
   name        String
-  /// Employee Documents only: whose documents it holds.
-  ownerUserId String?   @map("owner_user_id") @db.Uuid
-  createdById String    @map("created_by_id") @db.Uuid
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Whose folder it is: who made it.
+  ownerUserId String   @map("owner_user_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  parent    VaultFolder?  @relation("VaultFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children  VaultFolder[] @relation("VaultFolderTree")
-  owner     User?         @relation("VaultFolderOwner", fields: [ownerUserId], references: [id])
-  createdBy User          @relation("VaultFolderCreatedBy", fields: [createdById], references: [id])
+  owner     User   @relation("VaultFolderOwner", fields: [ownerUserId], references: [id])
+  createdBy User   @relation("VaultFolderCreatedBy", fields: [createdById], references: [id])
   files     File[]
 
-  @@index([section, parentId])
   @@index([ownerUserId])
   @@map("vault_folders")
 }

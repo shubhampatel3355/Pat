@@ -2,11 +2,10 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { FolderKey } from "@/generated/prisma/enums";
 import { isoDateIST } from "@/lib/dates";
-import { pathTo, rollUp } from "@/lib/vault-tree";
 import { db } from "../db";
 import { can, has, type SessionUser } from "../policy";
 import { invoiceScope } from "../policy/scopes";
-import { toFileDto, type FileDto } from "./files";
+import { canSeeOwnFolder, toFileDto, type FileDto } from "./files";
 
 /** URL slugs for /vault/[folder]. */
 export const FOLDER_BY_SLUG: Record<string, FolderKey> = { pm: "PM_DOCUMENTS", client: "CLIENT_DOCUMENTS", employee: "EMPLOYEE_DOCUMENTS" };
@@ -72,122 +71,79 @@ export async function vaultFiles(user: SessionUser, key: FolderKey): Promise<Fil
   return rows.map((f) => toFileDto(user, f));
 }
 
-// ── Folders made in the vault ─────────────────────────────────────────────────
+// ── People's own folders (made on the main page) ─────────────────────────────
 
-interface FolderAccessRow {
-  section: FolderKey;
-  ownerUserId: string | null;
-  createdById: string;
-}
-
-/**
- * Folders the viewer may see in a section: all of them, except in Employee Documents, where they see only folders of
- * their own documents unless vault.employee_all.
- */
-function folderScope(user: SessionUser, key: FolderKey): Prisma.VaultFolderWhereInput {
-  return key === "EMPLOYEE_DOCUMENTS" && !has(user, "vault.employee_all") ? { section: key, ownerUserId: user.id } : { section: key };
-}
-
-export function canSeeVaultFolder(user: SessionUser, f: Pick<FolderAccessRow, "section" | "ownerUserId">): boolean {
-  if (!canOpenFolder(user, f.section)) return false;
-  return f.section !== "EMPLOYEE_DOCUMENTS" || has(user, "vault.employee_all") || f.ownerUserId === user.id;
-}
-
-/** Renaming, moving and deleting a folder follow the rule for deleting files: their own, or anyone's with vault.delete_any. */
-export function canManageVaultFolder(user: SessionUser, f: FolderAccessRow): boolean {
-  return canSeeVaultFolder(user, f) && can(user, "delete", { type: "vault", folder: f.section, ownerUserId: f.ownerUserId, uploadedById: f.createdById });
-}
-
-/** May the viewer make folders here (in a section's top level when `parent` is null)? */
-export function canCreateVaultFolder(user: SessionUser, key: FolderKey, ownerUserId: string | null): boolean {
-  return can(user, "create", { type: "vault", folder: key, ownerUserId });
+/** Their folder, or anyone's with vault.delete_any (where they see it): rename and delete. */
+export function canManageVaultFolder(user: SessionUser, f: { ownerUserId: string }): boolean {
+  return canSeeOwnFolder(user, f.ownerUserId) && (f.ownerUserId === user.id || has(user, "vault.delete_any"));
 }
 
 export async function findVaultFolder(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  return db.vaultFolder.findUnique({ where: { id } });
+  return db.vaultFolder.findUnique({ where: { id }, include: { owner: { select: { name: true } } } });
 }
 
-export interface VaultFolderDto {
+/** Folders the viewer sees: their own, and everyone's with vault.employee_all (like Employee Documents). */
+const ownFolderScope = (user: SessionUser): Prisma.VaultFolderWhereInput => (has(user, "vault.employee_all") ? {} : { ownerUserId: user.id });
+
+/** Files in the folders the viewer sees (for ⌘K search). */
+export function ownFolderFiles(user: SessionUser): Prisma.FileWhereInput {
+  return { deletedAt: null, vaultFolderId: { not: null }, ...(has(user, "vault.employee_all") ? {} : { ownerUserId: user.id }) };
+}
+
+export interface OwnFolderCardDto {
   id: string;
   name: string;
-  /** Employee Documents, for viewers who see everyone's: whose documents it holds. */
+  /** Someone else's folder (seen with "All employee documents"): whose it is. */
   ownerName: string | null;
-  ownerUserId: string | null;
-  files: number;
-  folders: number;
+  count: number;
   sizeBytes: number;
   updated: string | null;
   canManage: boolean;
 }
 
-export interface VaultTreeNode {
-  id: string;
-  parentId: string | null;
-  name: string;
-  ownerUserId: string | null;
-  ownerName: string | null;
-  canManage: boolean;
+type FolderRow = NonNullable<Awaited<ReturnType<typeof findVaultFolder>>>;
+
+function ownFolderCard(user: SessionUser, f: FolderRow, t?: { count: number; size: number; updated: Date | null }): OwnFolderCardDto {
+  return {
+    id: f.id,
+    name: f.name,
+    ownerName: f.ownerUserId === user.id ? null : f.owner.name,
+    count: t?.count ?? 0,
+    sizeBytes: t?.size ?? 0,
+    updated: t?.updated ? isoDateIST(t.updated) : null,
+    canManage: canManageVaultFolder(user, f),
+  };
 }
 
-export interface FolderViewDto {
-  /** The folder open, or null at the section's top level. */
-  current: VaultFolderDto | null;
-  /** Folders from the section's top level down to the one open. */
-  path: { id: string; name: string }[];
-  /** Folders and files directly in it. */
-  folders: VaultFolderDto[];
-  files: FileDto[];
-  /** Every folder the viewer sees in the section (for Move). */
-  tree: VaultTreeNode[];
-  canCreate: boolean;
+async function folderTotals(ids: string[]) {
+  if (!ids.length) return new Map<string, { count: number; size: number; updated: Date | null }>();
+  const rows = await db.file.groupBy({ by: ["vaultFolderId"], where: { deletedAt: null, vaultFolderId: { in: ids } }, _count: { _all: true }, _sum: { sizeBytes: true }, _max: { createdAt: true } });
+  return new Map(rows.map((r) => [r.vaultFolderId!, { count: r._count._all, size: r._sum.sizeBytes ?? 0, updated: r._max.createdAt }]));
 }
 
-const byName = <T extends { name: string }>(a: T, b: T) => a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true });
+/** The viewer's folders first, then other people's (by whose, then name). */
+export async function ownFolders(user: SessionUser): Promise<OwnFolderCardDto[]> {
+  const folders = await db.vaultFolder.findMany({ where: ownFolderScope(user), include: { owner: { select: { name: true } } } });
+  const totals = await folderTotals(folders.map((f) => f.id));
+  const byName = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
+  return folders
+    .map((f) => ownFolderCard(user, f, totals.get(f.id)))
+    .sort((a, b) => Number(a.ownerName !== null) - Number(b.ownerName !== null) || byName(a.ownerName ?? "", b.ownerName ?? "") || byName(a.name, b.name));
+}
 
-/** A section's top level (folderId null) or one of its folders, as the viewer may see it; null for a folder they can't. */
-export async function folderView(user: SessionUser, key: FolderKey, folderId: string | null): Promise<FolderViewDto | null> {
-  const all = (await db.vaultFolder.findMany({ where: folderScope(user, key), include: { owner: { select: { name: true } } } })).sort(byName);
-  const current = folderId ? all.find((f) => f.id === folderId) : null;
-  if (folderId && !current) return null;
-
-  const scope = fileScope(user, key);
-  const [direct, rows] = await Promise.all([
-    db.file.groupBy({ by: ["vaultFolderId"], where: { AND: [scope, { vaultFolderId: { not: null } }] }, _count: { _all: true }, _sum: { sizeBytes: true }, _max: { createdAt: true } }),
+/** One of their folders (or one they may see) with its files; null when it's gone or not theirs to see. */
+export async function ownFolderView(user: SessionUser, id: string): Promise<{ folder: OwnFolderCardDto; files: FileDto[] } | null> {
+  const folder = await findVaultFolder(id);
+  if (!folder || !canSeeOwnFolder(user, folder.ownerUserId)) return null;
+  const [totals, rows] = await Promise.all([
+    folderTotals([folder.id]),
     db.file.findMany({
-      where: { AND: [scope, { vaultFolderId: current?.id ?? null }] },
+      where: { vaultFolderId: folder.id, deletedAt: null },
       orderBy: { createdAt: "desc" },
       take: 1000,
-      include: {
-        uploadedBy: { select: { name: true } },
-        owner: { select: { name: true } },
-        folder: { select: { key: true } },
-        invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
-      },
+      include: { uploadedBy: { select: { name: true } }, owner: { select: { name: true } }, folder: { select: { key: true } }, invoice: { select: { createdById: true, brokers: { select: { userId: true } } } } },
     }),
   ]);
-  const totals = rollUp(all, new Map(direct.map((d) => [d.vaultFolderId!, { files: d._count._all, bytes: d._sum.sizeBytes ?? 0, updated: d._max.createdAt }])));
-  const showOwners = key === "EMPLOYEE_DOCUMENTS" && has(user, "vault.employee_all");
-  const dto = (f: (typeof all)[number]): VaultFolderDto => {
-    const t = totals.get(f.id);
-    return {
-      id: f.id,
-      name: f.name,
-      ownerName: showOwners ? (f.owner?.name ?? null) : null,
-      ownerUserId: f.ownerUserId,
-      files: t?.files ?? 0,
-      folders: t?.folders ?? 0,
-      sizeBytes: t?.bytes ?? 0,
-      updated: t?.updated ? isoDateIST(t.updated) : null,
-      canManage: canManageVaultFolder(user, f),
-    };
-  };
-  return {
-    current: current ? dto(current) : null,
-    path: current ? pathTo(all, current.id).map((f) => ({ id: f.id, name: f.name })) : [],
-    folders: all.filter((f) => f.parentId === (current?.id ?? null)).map(dto),
-    files: rows.map((f) => toFileDto(user, f)),
-    tree: all.map((f) => ({ id: f.id, parentId: f.parentId, name: f.name, ownerUserId: f.ownerUserId, ownerName: showOwners ? (f.owner?.name ?? null) : null, canManage: canManageVaultFolder(user, f) })),
-    canCreate: canCreateVaultFolder(user, key, current ? current.ownerUserId : key === "EMPLOYEE_DOCUMENTS" ? user.id : null),
-  };
+  return { folder: ownFolderCard(user, folder, totals.get(folder.id)), files: rows.map((f) => toFileDto(user, f)) };
 }
