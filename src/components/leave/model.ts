@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { addDaysIso } from "@/lib/dates";
+import { addDaysIso, formatDate } from "@/lib/dates";
 import { LeaveBook, type LeaveSpan } from "@/lib/leave";
 import type { LeaveData, LeaveEmployeeDto, LeaveRequestDto, LeaveTypeDto } from "@/server/services/leave";
 
@@ -56,3 +56,10 @@ export function useLeaveModel(data: LeaveData, me: string): LeaveModel {
 
 /** Distinct people, in first-seen order. */
 export const uniquePeople = (rows: { userId: string }[]) => [...new Set(rows.map((r) => r.userId))];
+
+/** Who decided and when, or that it's still waiting: a line under a request in someone's history. */
+export function decisionLine(r: Pick<LeaveRequestDto, "status" | "decidedBy" | "decidedAt" | "appliedOn">, label: string): string {
+  if (r.status === "PENDING") return `Applied ${formatDate(r.appliedOn)} · waiting for an approver`;
+  if (r.status === "APPROVED" && !r.decidedBy) return "Approved automatically";
+  return `${label} by ${r.decidedBy ?? "—"}${r.decidedAt ? ` · ${r.decidedAt}` : ""}`;
+}

@@ -3,8 +3,9 @@
 import { useMemo, useRef, useState } from "react";
 import { formatDate } from "@/lib/dates";
 import { fmtDays, GENDER_LABEL, type Gender, isMenstrual, MONTH_NAMES, parseIcsHolidays } from "@/lib/leave";
-import { deleteHolidayAction, deleteLeaveTypeAction, importHolidaysAction, saveHolidayAction, saveLeaveTypeAction } from "@/server/actions/leave";
+import { deleteHolidayAction, deleteLeaveTypeAction, importHolidaysAction, saveHolidayAction, saveLeaveTypeAction, setLeaveTypeActiveAction } from "@/server/actions/leave";
 import type { HolidayDto, LeaveTypeDto } from "@/server/services/leave";
+import { Toggle } from "../ui/bits";
 import { Button } from "../ui/button";
 import { cn } from "../ui/cn";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -208,6 +209,8 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
   const [removing, setRemoving] = useState<LeaveTypeDto | null>(null);
   const save = useAction(saveLeaveTypeAction, { onSuccess: () => setForm(null), onError: (r) => setError(r.error) });
   const remove = useAction(deleteLeaveTypeAction, { onSuccess: () => setRemoving(null), onError: () => setRemoving(null) });
+  const onOff = useAction(setLeaveTypeActiveAction);
+  const [switching, setSwitching] = useState<string | null>(null);
 
   const open = (t: LeaveTypeDto | null) => {
     setError(null);
@@ -244,7 +247,7 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-2">
         {m.data.types.map((t) => (
-          <div key={t.id} className="flex flex-col gap-2.5 rounded-[20px] bg-card p-4 shadow-raised">
+          <div key={t.id} className={cn("flex flex-col gap-2.5 rounded-[20px] p-4 shadow-raised transition-colors duration-200", t.active ? "bg-card" : "bg-surface")}>
             <div className="flex items-center gap-1.5">
               <h2 className="m-0 flex min-w-0 flex-1 items-center gap-2 text-[15px] font-medium">
                 <span className="h-2.5 w-2.5 flex-none rounded" style={{ background: t.color }} />
@@ -261,7 +264,7 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
                   </SoftButton>
                   <SoftButton
                     tone="surface"
-                    onClick={() => (t.used ? show(`${t.name} already has requests, so it can't be deleted`, "error") : setRemoving(t))}
+                    onClick={() => (t.used ? show(`${t.name} already has requests, so it can't be deleted. Turn it off instead.`, "error") : setRemoving(t))}
                     aria-label={`Delete ${t.name}`}
                   >
                     Delete
@@ -281,6 +284,22 @@ export function LeaveTypesTab({ m }: { m: LeaveModel }) {
               <dt className="text-muted">Available to</dt>
               <dd className="m-0 text-right">{t.gender ? `${GENDER_LABEL[t.gender]} only` : "All employees"}</dd>
             </dl>
+            {/* Off: no new requests. History, balances and pending requests stay, so a used type can be retired. */}
+            <div className="mt-auto flex items-center gap-3 border-t border-chip/60 pt-2.5">
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-[13px] font-medium">{t.active ? "On" : "Off"}</span>
+                <span className="text-[11px] text-muted">{t.active ? "Employees can request it" : "No new requests; its history stays"}</span>
+              </span>
+              <Toggle
+                label={`Offer ${t.name} to employees`}
+                checked={t.active}
+                disabled={onOff.pending && switching === t.id}
+                onChange={(active) => {
+                  setSwitching(t.id);
+                  void onOff.run({ id: t.id, active });
+                }}
+              />
+            </div>
           </div>
         ))}
       </div>

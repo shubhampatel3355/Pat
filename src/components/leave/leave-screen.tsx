@@ -4,6 +4,7 @@ import { useState } from "react";
 import { formatDayMonth } from "@/lib/dates";
 import { fmtDays, MONTH_NAMES } from "@/lib/leave";
 import type { LeaveData } from "@/server/services/leave";
+import { useLive, useRefreshOnChange } from "../shell/live";
 import { Button } from "../ui/button";
 import { cn } from "../ui/cn";
 import { Icon } from "../ui/icon";
@@ -36,6 +37,8 @@ export function LeaveBlocked() {
 
 export function LeaveScreen({ data, me }: { data: LeaveData; me: string }) {
   const m = useLeaveModel(data, me);
+  // A new request (or a decision by another approver) shows up here without a reload.
+  useRefreshOnChange(useLive().leave);
   const [tab, setTab] = useState<Tab>("req");
   const [newOpen, setNewOpen] = useState(false);
   const [historyOf, setHistoryOf] = useState<string | null>(null);

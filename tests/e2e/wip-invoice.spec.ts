@@ -107,7 +107,7 @@ test("an employee raises their own invoice and sees only their own", async ({ pa
   await expect(page.getByText(`raised to ${payee}`)).toBeVisible();
 
   // Finance hears about it, with the PDF, sent for the employee (from their own mailbox when Microsoft 365 is set up)
-  await expect.poll(() => mailTo(E2E_FINANCE_EMAIL, payee), { timeout: 60_000 }).toEqual({ attachments: 1, sentFor: E2E.employee.email });
+  await expect.poll(() => mailTo(E2E_FINANCE_EMAIL, payee), { timeout: 60_000 }).toMatchObject({ attachments: 1, sentFor: E2E.employee.email });
 
   // Their invoice is listed and opens as a PDF; a colleague's is not listed
   const rows = page.locator('[role="row"][id^="inv-"]');

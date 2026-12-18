@@ -3,7 +3,8 @@
  *
  * - A leave day is any day in the range except Sundays and company holidays.
  * - Balances accrue monthly: min(annual quota, monthly credit × months so far this year), plus what carried in
- *   from last year for carry-forward types. Pending days are held against the balance.
+ *   from last year for carry-forward types. A balance only goes down when leave is approved; days waiting for a
+ *   decision are held, so they can't be asked for twice.
  * - Menstrual Leave (code MENSTRUAL) is 1 paid day a calendar month, for women only: it's taken one day at a time in
  *   the current month, unused days lapse at month end (12 a year at most, none carried), it needs no reason, and
  *   approvers only ever see it as "Menstrual Leave".
@@ -40,6 +41,8 @@ export interface LeaveTypeRule {
   gender: Gender | null;
   /** The year the type was added: carry-forward is counted from then. */
   sinceYear: number;
+  /** Off: no new requests. Its history, balances and pending requests stay. */
+  active: boolean;
 }
 
 export interface LeaveSpan {
@@ -181,6 +184,7 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
   const t = d.type;
   const self = by === "self";
   if (!t) return self ? "No leave types are set up yet" : "Add a leave type first (Leave types tab)";
+  if (!t.active) return `${t.name} is turned off, so it takes no new requests`;
   if (t.gender && d.employee.gender !== t.gender) {
     if (!d.employee.gender && !self) return `${t.name} is for ${GENDER_LABEL[t.gender].toLowerCase()} employees only. Set ${d.employee.name}'s gender first (in Teams, or in their leave history)`;
     return `${t.name} is available to ${GENDER_LABEL[t.gender].toLowerCase()} employees only`;
@@ -202,8 +206,9 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
     if (avail.left < 1) return `${self ? "" : `${d.employee.name}'s `}Menstrual Leave for ${month} is already ${avail.held ? "requested" : "taken"}`;
     return null;
   }
-  const left = book.available(t, d.employee.id).left;
-  if (days > left) return `Only ${dayWord(left)} of ${t.name} left`;
+  // Balances only go down once leave is approved, but days waiting for a decision can't be asked for twice.
+  const { left, held } = book.available(t, d.employee.id);
+  if (days > left) return held ? `Only ${dayWord(left)} of ${t.name} left to request: ${dayWord(held)} ${held === 1 ? "is" : "are"} waiting for approval` : `Only ${dayWord(left)} of ${t.name} left`;
   if (!self && !d.reason.trim()) return "Add a short reason";
   return null;
 }

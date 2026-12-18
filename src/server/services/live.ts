@@ -3,13 +3,14 @@ import type { LiveSnapshot } from "@/components/shell/live";
 import { formatCompactINR, toPaise } from "@/lib/money";
 import { initialsOf } from "../auth/session";
 import { db } from "../db";
-import { isAdminOrOwner, type SessionUser } from "../policy";
+import { can, isAdminOrOwner, type SessionUser } from "../policy";
 import { feedScope } from "../policy/scopes";
+import { leaveStamp } from "./leave";
 import { storageUsage } from "./storage-usage";
 
 const ACHIEVEMENT_WINDOW_DAYS = 30;
 
-/** Notifications, team activity, fresh achievements and the person's storage for the shell (also served by /api/live). */
+/** Notifications, team activity, fresh achievements, the person's storage and the leave stamp for the shell (also served by /api/live). */
 export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
   const me = await db.user.findUnique({ where: { id: user.id }, select: { achievementsSeenAt: true, achievementsClearedAt: true, createdAt: true } });
   const windowStart = new Date(Date.now() - ACHIEVEMENT_WINDOW_DAYS * 86_400_000);
@@ -17,7 +18,7 @@ export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
   // Pop up only what's newer than what they've seen, and than what they cleared.
   const since = [seenAt, me?.achievementsClearedAt ?? windowStart].reduce((a, d) => (d > a ? d : a), windowStart);
 
-  const [notifications, unread, feed, achievements, storage] = await Promise.all([
+  const [notifications, unread, feed, achievements, storage, leave] = await Promise.all([
     db.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 20 }),
     db.notification.count({ where: { userId: user.id, readAt: null } }),
     db.auditLog.findMany({ where: feedScope(user), orderBy: { createdAt: "desc" }, take: 14, select: { id: true, actorName: true, text: true, module: true, createdAt: true } }),
@@ -27,10 +28,12 @@ export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
       take: 6,
     }),
     storageUsage(user.id),
+    leaveStamp(user.id, can(user, "view", { type: "leave" })),
   ]);
 
   return {
     storage,
+    leave,
     unread,
     notifications: notifications.map((n) => ({ id: n.id, text: n.text, href: n.href, at: n.createdAt.toISOString(), read: Boolean(n.readAt) })),
     activity: feed.map((a) => ({

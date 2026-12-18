@@ -5,9 +5,9 @@ import { backOn, csvCell, LeaveBook, leaveDays, type LeaveSpan, type LeaveTypeRu
 const TODAY = "2026-12-11";
 const HOLIDAYS = new Set(["2026-12-25", "2026-01-26"]);
 
-const casual: LeaveTypeRule = { id: "casual", code: null, name: "Casual Leave", quota: 12, credit: 1, carry: false, gender: null, sinceYear: 2026 };
-const earned: LeaveTypeRule = { id: "earned", code: null, name: "Earned Leave", quota: 15, credit: 1.5, carry: true, gender: null, sinceYear: 2025 };
-const menstrual: LeaveTypeRule = { id: "mens", code: "MENSTRUAL", name: "Menstrual Leave", quota: 12, credit: 1, carry: false, gender: "FEMALE", sinceYear: 2026 };
+const casual: LeaveTypeRule = { id: "casual", code: null, name: "Casual Leave", quota: 12, credit: 1, carry: false, gender: null, sinceYear: 2026, active: true };
+const earned: LeaveTypeRule = { id: "earned", code: null, name: "Earned Leave", quota: 15, credit: 1.5, carry: true, gender: null, sinceYear: 2025, active: true };
+const menstrual: LeaveTypeRule = { id: "mens", code: "MENSTRUAL", name: "Menstrual Leave", quota: 12, credit: 1, carry: false, gender: "FEMALE", sinceYear: 2026, active: true };
 
 const neha = { id: "neha", name: "Neha Sharma", gender: "FEMALE" as const };
 const karthik = { id: "karthik", name: "Karthik Iyer", gender: "MALE" as const };
@@ -76,8 +76,24 @@ describe("a new request", () => {
   it("can't take more than is left, counting pending days", () => {
     const used = book([span("karthik", "casual", "2026-01-05", "2026-01-15"), span("karthik", "casual", "2026-12-21", "2026-12-21", "PENDING")]);
     // 12 accrued by December, 10 taken (Sunday the 11th isn't), 1 pending → 1 left.
-    expect(requestProblem(draft, used)).toBe("Only 1 day of Casual Leave left");
+    expect(requestProblem(draft, used)).toBe("Only 1 day of Casual Leave left to request: 1 day is waiting for approval");
     expect(requestProblem({ ...draft, to: "2026-12-14" }, used)).toBeNull();
+  });
+  it("only counts approved days against the balance, and says when pending days are in the way", () => {
+    const b = book([span("karthik", "casual", "2026-01-05", "2026-01-09"), span("karthik", "casual", "2026-12-21", "2026-12-24", "PENDING")]);
+    // 12 accrued, 5 approved: 7 left. The 4 pending days don't lower the balance, only what can still be asked for.
+    expect(b.balance(casual, "karthik")).toEqual({ left: 7, of: 12, unit: "this year" });
+    expect(b.available(casual, "karthik")).toEqual({ left: 3, of: 12, held: 4, unit: "this year" });
+    expect(requestProblem({ ...draft, from: "2026-12-14", to: "2026-12-17" }, b)).toBe("Only 3 days of Casual Leave left to request: 4 days are waiting for approval");
+    expect(requestProblem({ ...draft, from: "2026-12-14", to: "2026-12-16" }, b)).toBeNull();
+    // Once approved, the balance goes down.
+    const approved = book([span("karthik", "casual", "2026-01-05", "2026-01-09"), span("karthik", "casual", "2026-12-21", "2026-12-24")]);
+    expect(approved.balance(casual, "karthik")).toEqual({ left: 3, of: 12, unit: "this year" });
+    expect(requestProblem({ ...draft, from: "2026-12-14", to: "2026-12-17" }, approved)).toBe("Only 3 days of Casual Leave left");
+  });
+  it("takes no new requests for a leave type that's turned off", () => {
+    expect(requestProblem({ ...draft, type: { ...casual, active: false } }, book())).toBe("Casual Leave is turned off, so it takes no new requests");
+    expect(requestProblem({ ...draft, type: { ...casual, active: false } }, book(), "self")).toBe("Casual Leave is turned off, so it takes no new requests");
   });
   it("needs a reason, except for Menstrual Leave", () => {
     expect(requestProblem({ ...draft, reason: "  " }, book())).toBe("Add a short reason");

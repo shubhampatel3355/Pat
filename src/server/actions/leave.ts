@@ -2,9 +2,19 @@
 
 import { refresh } from "./refresh";
 import { ok } from "@/lib/action-result";
-import { dateToIso, isoDateIST, isoToDate } from "@/lib/dates";
-import { dayWord, type FiledBy, formatRange, isMenstrual, LEAVE_PALETTE, LeaveBook, leaveDays, requestProblem } from "@/lib/leave";
-import { holidayImportSchema, holidayInputSchema, idInputSchema, leaveDecisionInputSchema, leaveProfileInputSchema, leaveRequestInputSchema, leaveTypeInputSchema, myLeaveRequestInputSchema } from "@/lib/schemas/leave";
+import { dateToIso, formatDate, isoDateIST, isoToDate } from "@/lib/dates";
+import { dayWord, type FiledBy, fmtDays, formatRange, isMenstrual, LEAVE_PALETTE, LeaveBook, leaveDays, type LeaveTypeRule, requestProblem } from "@/lib/leave";
+import {
+  holidayImportSchema,
+  holidayInputSchema,
+  idInputSchema,
+  leaveDecisionInputSchema,
+  leaveProfileInputSchema,
+  leaveRequestInputSchema,
+  leaveTypeActiveInputSchema,
+  leaveTypeInputSchema,
+  myLeaveRequestInputSchema,
+} from "@/lib/schemas/leave";
 import { Prisma } from "@/generated/prisma/client";
 import { writeAudit } from "../audit";
 import { db, type Tx } from "../db";
@@ -19,12 +29,28 @@ import { defineAction, UserError } from "./define";
 
 const manage = (user: SessionUser) => can(user, "manage", { type: "leave" });
 const firstName = (name: string) => name.split(" ")[0] ?? name;
-const leaveUrl = () => `${env().APP_URL.replace(/\/$/, "")}/leave`;
+const appUrl = (path: string) => `${env().APP_URL.replace(/\/$/, "")}${path}`;
 
 async function holidaySet(tx: Tx | typeof db): Promise<Set<string>> {
   const rows = await tx.holiday.findMany({ select: { date: true } });
   return new Set(rows.map((h) => dateToIso(h.date)));
 }
+
+/** Someone's leave, counted under the rules (balances, overlaps). Lock their row first when about to change it. */
+async function bookFor(tx: Tx, userId: string, today: string) {
+  const spans = await tx.leaveRequest.findMany({ where: { userId }, select: { id: true, userId: true, typeId: true, fromDate: true, toDate: true, status: true } });
+  return new LeaveBook(
+    spans.map((s) => ({ id: s.id, userId: s.userId, typeId: s.typeId, from: dateToIso(s.fromDate), to: dateToIso(s.toDate), status: s.status })),
+    await holidaySet(tx),
+    today,
+  );
+}
+
+/** The month whose balance a request counts against: its own month for Menstrual Leave; otherwise this year as of now, or all of an earlier year. */
+const balanceMonth = (type: LeaveTypeRule, from: string, book: LeaveBook) => (isMenstrual(type) ? from.slice(0, 7) : from.slice(0, 4) === String(book.year) ? book.month : `${from.slice(0, 4)}-12`);
+
+/** "8 of 12 days of Casual Leave left this year". */
+const balanceLine = (type: LeaveTypeRule, b: { left: number; of: number; unit: string }) => `${fmtDays(b.left)} of ${dayWord(b.of)} of ${type.name} left ${b.unit}`;
 
 interface FileInput {
   userId: string;
@@ -32,14 +58,12 @@ interface FileInput {
   from: string;
   to: string;
   reason: string;
-  notifyInApp: boolean;
-  notifyWhatsapp: boolean;
 }
 
 /**
  * Files a request: an approver for someone ("approver"), or an employee for themselves ("self"). An employee's own
  * Menstrual Leave is approved at once (one paid day a month, nothing to decide); everything else waits for an approver.
- * Every approver is emailed, except the person it's for and whoever filed it.
+ * Every approver is emailed with the details (and told in the app), except the person it's for and whoever filed it.
  */
 async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta: RequestMeta) {
   const today = isoDateIST();
@@ -51,18 +75,14 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
     const typeRow = await tx.leaveType.findUnique({ where: { id: input.typeId } });
     if (!typeRow) throw new UserError("That leave type no longer exists. Refresh and try again.");
     const type = typeRule(typeRow);
-    const spans = await tx.leaveRequest.findMany({ where: { userId: employee.id }, select: { userId: true, typeId: true, fromDate: true, toDate: true, status: true } });
-    const book = new LeaveBook(
-      spans.map((s) => ({ userId: s.userId, typeId: s.typeId, from: dateToIso(s.fromDate), to: dateToIso(s.toDate), status: s.status })),
-      await holidaySet(tx),
-      today,
-    );
+    const book = await bookFor(tx, employee.id, today);
     const problem = requestProblem({ employee, type, from: input.from, to: input.to, reason: input.reason }, book, by);
     if (problem) throw new UserError(problem);
 
     const days = leaveDays(input.from, input.to, book.holidays).length;
     const menstrual = isMenstrual(type);
     const approvedNow = menstrual && by === "self";
+    const balance = book.balance(type, employee.id, balanceMonth(type, input.from, book));
     const created = await tx.leaveRequest.create({
       data: {
         userId: employee.id,
@@ -71,8 +91,6 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
         toDate: isoToDate(input.to),
         // Menstrual Leave needs no reason, and none is kept.
         reason: menstrual ? null : input.reason || null,
-        notifyInApp: input.notifyInApp,
-        notifyWhatsapp: input.notifyWhatsapp,
         createdById: user.id,
         ...(approvedNow ? { status: "APPROVED" as const, decidedAt: new Date() } : {}),
       },
@@ -94,20 +112,22 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
 
     const approvers = (await leaveApprovers(tx)).filter((a) => a.id !== employee.id && a.id !== user.id);
     const note = approvedNow ? `${employee.name} took ${type.name} · ${range}` : `New leave request: ${employee.name}, ${type.name}, ${dayWord(days)}`;
-    if (input.notifyInApp) await notify(tx, approvers.map((a) => a.id), { kind: "leave", text: note, href: "/leave" }, user.id);
+    await notify(tx, approvers.map((a) => a.id), { kind: "leave", text: note, href: "/leave" }, user.id);
+    const lines = approvedNow
+      ? [`${employee.name} has taken ${type.name} on ${range}. It's approved automatically: 1 paid day a month, nothing to decide.`]
+      : [
+          `${employee.name} has applied for ${type.name}.`,
+          `Dates: ${range} · ${dayWord(days)} (Sundays and holidays excluded)`,
+          ...(menstrual ? [] : [`Reason: ${input.reason || "none given"}`, `Balance: ${balanceLine(type, balance)}, before this request`]),
+          `Applied on ${formatDate(today)}${self ? "" : ` by ${user.name}, on ${firstName(employee.name)}'s behalf`}`,
+          "Open Leave Management to approve or reject it. Any one approver's decision is final.",
+        ];
     for (const a of approvers) {
       const mail = documentEmail({
         greetingName: firstName(a.name),
         heading: approvedNow ? `${employee.name} took ${type.name}` : `Leave request from ${employee.name}`,
-        lines: approvedNow
-          ? [`${employee.name} has taken ${type.name} on ${range}. It's approved automatically: 1 paid day a month, nothing to decide.`]
-          : [
-              `${employee.name} has asked for ${type.name}: ${range} (${dayWord(days)}, Sundays and holidays excluded).`,
-              ...(menstrual || !input.reason ? [] : [`Reason: ${input.reason}`]),
-              self ? "" : `Added by ${user.name}.`,
-              "Open Leave Management to approve or reject it. Any one approver's decision is final.",
-            ].filter(Boolean),
-        cta: { label: "Open Leave Management", url: leaveUrl() },
+        lines,
+        cta: { label: "Open Leave Management", url: appUrl("/leave") },
       });
       await enqueue(
         QUEUES.email,
@@ -117,6 +137,11 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
           html: mail.html,
           text: mail.text,
           audit: { module: "Leave", entityType: "LeaveRequest", entityId: created.id },
+          failNotice: {
+            userId: user.id,
+            text: `We couldn't email ${a.name} about ${self ? "your" : `${employee.name}'s`} ${type.name} (${range}). The request is in Leave Management all the same: let them know another way.`,
+            href: self ? "/leaves" : "/leave",
+          },
         },
         { tx },
       );
@@ -125,8 +150,7 @@ async function fileLeave(user: SessionUser, input: FileInput, by: FiledBy, meta:
   });
 }
 
-const channelsOf = (emailed: number, inApp: boolean) =>
-  `${emailed ? `${emailed} approver${emailed === 1 ? "" : "s"} emailed` : "no other approver to email"}${inApp && emailed ? " + in-app" : ""}`;
+const emailedTo = (n: number) => (n ? `emailed to ${n} approver${n === 1 ? "" : "s"}` : "no other approver to email");
 
 /** An approver adds a request for someone. The same rules apply as when an employee applies. */
 export const createLeaveRequestAction = defineAction({
@@ -135,76 +159,134 @@ export const createLeaveRequestAction = defineAction({
   handler: async ({ user, input, meta }) => {
     const done = await fileLeave(user, input, "approver", meta);
     refresh();
-    return ok(`Request sent · ${channelsOf(done.emailed, input.notifyInApp)}`, { id: done.id });
+    return ok(`Request added · ${emailedTo(done.emailed)}`, { id: done.id });
   },
 });
 
-/** An employee applies for their own leave (Leaves). */
+/** An employee applies for their own leave (Leaves). Approvers hear by email; there's nothing to choose. */
 export const applyForLeaveAction = defineAction({
   schema: myLeaveRequestInputSchema,
   authorize: (user) => can(user, "create", { type: "leave", userId: user.id }),
   handler: async ({ user, input, meta }) => {
     const done = await fileLeave(user, { ...input, userId: user.id }, "self", meta);
     refresh();
-    const channels = channelsOf(done.emailed, input.notifyInApp);
-    return ok(done.approvedNow ? `${done.typeName} applied · ${done.range} · Paid · ${channels}` : `${done.typeName} requested · ${channels}`, { id: done.id });
+    return ok(done.approvedNow ? `${done.typeName} applied · ${done.range} · Paid · ${emailedTo(done.emailed)}` : `${done.typeName} requested · ${emailedTo(done.emailed)}`, { id: done.id });
   },
 });
 
-/** Approve or reject. Any one approver's decision is final, and nobody decides their own request. */
+/**
+ * Approve or reject, with optional remarks for the employee. Any one approver's decision is final, nobody decides
+ * their own request, and an approval can't take someone's balance below zero. The employee is emailed (and told in
+ * the app); their balance only goes down now, on approval.
+ */
 export const decideLeaveAction = defineAction({
   schema: leaveDecisionInputSchema,
   authorize: manage,
   handler: async ({ user, input, meta }) => {
-    const request = await db.leaveRequest.findUnique({ where: { id: input.id }, include: { user: { select: { id: true, name: true, email: true } }, type: { select: { name: true } } } });
-    if (!request) throw new UserError("That request no longer exists");
-    if (request.status !== "PENDING") throw new UserError("Already decided. This request is closed.");
-    if (request.userId === user.id) throw new UserError("You cannot decide your own request");
-
     const approved = input.decision === "APPROVED";
     const word = approved ? "approved" : "rejected";
-    const reason = approved ? null : input.reason || null;
-    const from = dateToIso(request.fromDate);
-    const to = dateToIso(request.toDate);
-    const range = formatRange(from, to);
-    const days = leaveDays(from, to, await holidaySet(db)).length;
-    await db.$transaction(async (tx) => {
+    const remarks = input.remarks.trim() || null;
+    const today = isoDateIST();
+    const done = await db.$transaction(async (tx) => {
+      const found = await tx.leaveRequest.findUnique({ where: { id: input.id }, select: { userId: true } });
+      if (!found) throw new UserError("That request no longer exists");
+      // The same lock as filing: a decision and a new request for the same person don't overlap.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${found.userId}::uuid FOR UPDATE`;
+      const request = await tx.leaveRequest.findUnique({ where: { id: input.id }, include: { user: { select: { id: true, name: true, email: true } }, type: true } });
+      if (!request) throw new UserError("That request no longer exists");
+      if (request.status !== "PENDING") throw new UserError("Already decided. This request is closed.");
+      if (request.userId === user.id) throw new UserError("You cannot decide your own request");
+
+      const type = typeRule(request.type);
+      const from = dateToIso(request.fromDate);
+      const to = dateToIso(request.toDate);
+      const range = formatRange(from, to);
+      const book = await bookFor(tx, request.userId, today);
+      const days = leaveDays(from, to, book.holidays).length;
+      const before = book.balance(type, request.userId, balanceMonth(type, from, book));
+      if (approved && days > before.left) {
+        throw new UserError(`${request.user.name} has only ${dayWord(Math.max(0, before.left))} of ${type.name} left ${before.unit}, so approving ${dayWord(days)} would take it below zero. Reject it, or raise the leave type's quota first.`);
+      }
+      const after = approved ? { ...before, left: before.left - days } : before;
+
       const changed = await tx.leaveRequest.updateMany({
         where: { id: request.id, status: "PENDING" },
-        data: { status: input.decision, decidedById: user.id, decidedAt: new Date(), rejectionReason: reason },
+        data: { status: input.decision, decidedById: user.id, decidedAt: new Date(), remarks },
       });
       if (!changed.count) throw new UserError("Already decided. This request is closed.");
       await writeAudit(tx, {
         actor: user,
         module: "Leave",
         action: approved ? "approve" : "update",
-        text: `${user.name} ${word} ${request.user.name}'s ${request.type.name} · ${range}`,
+        text: `${user.name} ${word} ${request.user.name}'s ${type.name} · ${range}`,
         entityType: "LeaveRequest",
         entityId: request.id,
         before: { status: "PENDING" },
-        after: { status: input.decision, ...(reason ? { reason } : {}) },
+        after: { status: input.decision, ...(remarks ? { remarks } : {}) },
         meta,
         visibility: "PRIVATE",
         subjectUserIds: [request.userId],
       });
       // Leaves is the employee's own page; it sends approvers on to Leave Management.
-      await notify(tx, [request.userId], { kind: "leave", text: `Your ${request.type.name} for ${range} was ${word}${reason ? `: ${reason}` : ""}`, href: "/leaves" }, user.id);
+      await notify(tx, [request.userId], { kind: "leave", text: `Your ${type.name} for ${range} was ${word}${remarks ? `: ${remarks}` : ""}`, href: "/leaves" }, user.id);
       const mail = documentEmail({
         greetingName: firstName(request.user.name),
         heading: `Your leave was ${word}`,
         lines: [
-          `Your ${request.type.name} for ${range} (${dayWord(days)}) was ${word} by ${user.name}.`,
-          ...(approved ? [] : [reason ? `Reason: ${reason}` : "No reason was given."]),
-        ],
+          `Your ${type.name} for ${range} (${dayWord(days)}) was ${word} by ${user.name}.`,
+          remarks ? `Remarks: ${remarks}` : approved ? "" : "No remarks were given.",
+          approved && !isMenstrual(type) ? `Balance: ${balanceLine(type, after)}.` : "",
+        ].filter(Boolean),
+        cta: { label: "Open Leaves", url: appUrl("/leaves") },
       });
       await enqueue(
         QUEUES.email,
-        { to: request.user.email, subject: `Leave ${word}: ${request.type.name} · ${range}`, html: mail.html, text: mail.text, audit: { module: "Leave", entityType: "LeaveRequest", entityId: request.id } },
+        {
+          to: request.user.email,
+          subject: `Leave ${word}: ${type.name} · ${range}`,
+          html: mail.html,
+          text: mail.text,
+          audit: { module: "Leave", entityType: "LeaveRequest", entityId: request.id },
+          failNotice: {
+            userId: user.id,
+            text: `We couldn't email ${request.user.name} that their ${type.name} (${range}) was ${word}. They can see it in Leaves and in their notifications.`,
+            href: "/leave",
+          },
+        },
         { tx },
       );
+      return { name: request.user.name };
     });
     refresh();
-    return ok(`Leave ${word} · ${request.user.name} emailed and notified in-app`);
+    return ok(`Leave ${word} · ${done.name} has been emailed`);
+  },
+});
+
+/** Turn a leave type off (no new requests; history, balances and pending requests stay) or on again. */
+export const setLeaveTypeActiveAction = defineAction({
+  schema: leaveTypeActiveInputSchema,
+  authorize: manage,
+  handler: async ({ user, input, meta }) => {
+    const type = await db.leaveType.findUnique({ where: { id: input.id } });
+    if (!type) throw new UserError("That leave type no longer exists");
+    if (type.active !== input.active) {
+      await db.$transaction(async (tx) => {
+        await tx.leaveType.update({ where: { id: type.id }, data: { active: input.active } });
+        await writeAudit(tx, {
+          actor: user,
+          module: "Leave",
+          action: "update",
+          text: `${user.name} turned ${input.active ? "on" : "off"} the leave type ${type.name}`,
+          entityType: "LeaveType",
+          entityId: type.id,
+          before: { active: type.active },
+          after: { active: input.active },
+          meta,
+        });
+      });
+      refresh();
+    }
+    return ok(input.active ? `${type.name} is on · employees can request it` : `${type.name} is off · no new requests, and its history stays`);
   },
 });
 
@@ -322,7 +404,7 @@ export const deleteLeaveTypeAction = defineAction({
     const type = await db.leaveType.findUnique({ where: { id: input.id }, include: { _count: { select: { requests: true } } } });
     if (!type) throw new UserError("That leave type was already removed");
     if (type.code) throw new UserError(`${type.name} is built in and can't be deleted`);
-    if (type._count.requests) throw new UserError(`${type.name} already has requests, so it can't be deleted`);
+    if (type._count.requests) throw new UserError(`${type.name} already has requests, so it can't be deleted. Turn it off instead.`);
     try {
       await db.$transaction(async (tx) => {
         await tx.leaveType.delete({ where: { id: type.id } });
@@ -330,7 +412,7 @@ export const deleteLeaveTypeAction = defineAction({
       });
     } catch (e) {
       // A request for it arrived in the meantime.
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new UserError(`${type.name} already has requests, so it can't be deleted`);
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new UserError(`${type.name} already has requests, so it can't be deleted. Turn it off instead.`);
       throw e;
     }
     refresh();

@@ -44,7 +44,8 @@ export interface LeaveRequestDto {
   /** Null when nobody had to decide: an employee's own Menstrual Leave is approved at once. */
   decidedBy: string | null;
   decidedAt: string | null;
-  rejectionReason: string | null;
+  /** The approver's remarks, on approval or rejection. */
+  remarks: string | null;
 }
 
 export interface LeaveData {
@@ -70,6 +71,7 @@ export const typeRule = (t: LeaveTypeRow): LeaveTypeRule => ({
   carry: t.carryForward,
   gender: t.gender,
   sinceYear: Number(isoDateIST(t.createdAt).slice(0, 4)),
+  active: t.active,
 });
 
 /** Built-in Menstrual Leave first, then the rest in the order they were added. */
@@ -115,7 +117,7 @@ const requestDto = (r: RequestRow): LeaveRequestDto => ({
   addedBy: r.createdBy.name,
   decidedBy: r.decidedBy?.name ?? null,
   decidedAt: r.decidedAt ? formatDateTime(r.decidedAt) : null,
-  rejectionReason: r.rejectionReason,
+  remarks: r.remarks,
 });
 
 /** Everyone who may decide leave: the owners, and anyone whose role has "Manage leave". */
@@ -128,7 +130,7 @@ export async function leaveApprovers(tx: Tx | typeof db): Promise<{ id: string; 
 export interface MyLeaveData {
   today: string;
   me: { id: string; name: string; gender: Gender | null };
-  /** Leave types this person can take (`open`; some are for one gender only), plus any their past requests use. */
+  /** Leave types this person can take (`open`: turned on, and some are for one gender only), plus any their requests use. */
   types: (LeaveTypeDto & { open: boolean })[];
   holidays: HolidayDto[];
   /** Their own requests, newest first. */
@@ -148,9 +150,23 @@ export async function myLeaveData(userId: string, today = isoDateIST()): Promise
     today,
     me,
     types: types
-      .map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: false, open: !t.gender || t.gender === me.gender }))
+      .map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: false, open: t.active && (!t.gender || t.gender === me.gender) }))
       .filter((t) => t.open || requests.some((r) => r.typeId === t.id)),
     holidays: holidays.map((h) => ({ id: h.id, date: dateToIso(h.date), name: h.name, source: h.source })),
     requests: requests.map(requestDto),
   };
+}
+
+/**
+ * Changes whenever anything someone's leave page shows changes: the requests they see (everyone's for approvers,
+ * their own otherwise), the leave types and the holidays. Rides on the shell's live snapshot, so an open Leave
+ * Management or Leaves page refreshes itself when the other side acts.
+ */
+export async function leaveStamp(userId: string, everyone: boolean): Promise<string> {
+  const rows = await db.$queryRaw<{ stamp: string }[]>`
+    SELECT concat_ws('|',
+      (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM leave_requests WHERE ${everyone}::boolean OR user_id = ${userId}::uuid),
+      (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM leave_types),
+      (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM holidays)) AS stamp`;
+  return rows[0]?.stamp ?? "";
 }

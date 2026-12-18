@@ -444,6 +444,8 @@ model LeaveType {
   /// Only for people of this gender; null for everyone.
   gender        Gender?
   color         String
+  /// Turned off: no new requests; its history, balances and pending requests stay.
+  active        Boolean  @default(true)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -452,8 +454,8 @@ model LeaveType {
   @@map("leave_types")
 }
 
-/// A request for leave, added by an approver on someone's behalf. Days exclude Sundays and holidays, and are worked
-/// out from the dates and the holiday list when needed. Any one approver's decision is final.
+/// A request for leave, by an employee for themselves or by an approver for someone. Days exclude Sundays and holidays,
+/// and are worked out from the dates and the holiday list when needed. Any one approver's decision is final.
 model LeaveRequest {
   id              String      @id @default(uuid(7)) @db.Uuid
   userId          String      @map("user_id") @db.Uuid
@@ -462,12 +464,16 @@ model LeaveRequest {
   toDate          DateTime    @map("to_date") @db.Date
   reason          String?
   status          LeaveStatus @default(PENDING)
+  /// No longer used since 18 Dec 2026: approvers are always emailed (and told in the app), and there's no WhatsApp option.
   notifyInApp     Boolean     @default(true) @map("notify_in_app")
+  /// No longer used since 18 Dec 2026 (see notifyInApp).
   notifyWhatsapp  Boolean     @default(false) @map("notify_whatsapp")
   createdById     String      @map("created_by_id") @db.Uuid
   decidedById     String?     @map("decided_by_id") @db.Uuid
   decidedAt       DateTime?   @map("decided_at") @db.Timestamptz(3)
-  rejectionReason String?     @map("rejection_reason")
+  /// The approver's remarks on approving or rejecting, emailed to the employee. The column keeps its first name, from
+  /// when only rejections had a note.
+  remarks         String?     @map("rejection_reason")
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 

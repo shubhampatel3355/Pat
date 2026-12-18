@@ -1,41 +1,26 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { dayWord, fmtDays, formatRange, isMenstrual, LEAVE_STATUS, LeaveBook, leaveDays, MONTH_NAMES, requestProblem } from "@/lib/leave";
 import { applyForLeaveAction } from "@/server/actions/leave";
 import type { MyLeaveData } from "@/server/services/leave";
+import { useLive, useRefreshOnChange } from "../shell/live";
 import { EmptyState, StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
 import { FormError, LABEL } from "../ui/field";
+import { Icon } from "../ui/icon";
 import { Page, PageHeader } from "../ui/page";
 import { useAction } from "../ui/toast";
-
-type LeaveTypeItem = MyLeaveData["types"][number];
+import { decisionLine } from "./model";
 
 const PANEL = "flex min-w-0 flex-col rounded-[24px] bg-surface p-4 shadow-lifted";
 const INPUT = "h-11 w-full min-w-0 rounded-[14px] border-0 bg-field px-3 text-sm shadow-inset outline-none transition-shadow focus:shadow-focus disabled:opacity-60";
-const CHECK_ROW = "flex min-h-10 items-center gap-2.5 rounded-[12px] bg-field px-3 text-[13px]";
-const CHECKBOX = "h-[18px] w-[18px] accent-primary";
 
 interface Form {
   type: string;
   from: string;
   to: string;
   reason: string;
-  inApp: boolean;
-  whatsapp: boolean;
-}
-
-/** What the approvers get on WhatsApp (*…* is bold there). */
-function whatsappText(name: string, t: LeaveTypeItem, from: string, to: string, days: number, reason: string) {
-  if (isMenstrual(t)) return [`*Leave taken · ${name}*`, `Type: ${t.name}`, `Date: ${formatRange(from, to)}`, "Approved automatically: 1 paid day a month."].join("\n");
-  return [
-    `*Leave request · ${name}*`,
-    `Type: ${t.name}`,
-    `Dates: ${formatRange(from, to)} (${dayWord(days)})`,
-    ...(reason.trim() ? [`Reason: ${reason.trim()}`] : []),
-    "Please approve or reject it in Pat Michaels OS → Leave Management.",
-  ].join("\n");
 }
 
 /** Prototype "Leaves" (Employee View): balances, applying for leave and the history of your own requests. */
@@ -52,29 +37,19 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   const year = String(book.year);
   const monthName = `${MONTH_NAMES[Number(book.month.slice(5)) - 1]} ${year}`;
 
-  const blank = (type = (offered.find((t) => !isMenstrual(t)) ?? offered[0])?.id ?? ""): Form => ({ type, from: today, to: today, reason: "", inApp: true, whatsapp: false });
+  const blank = (type = (offered.find((t) => !isMenstrual(t)) ?? offered[0])?.id ?? ""): Form => ({ type, from: today, to: today, reason: "" });
   const [form, setForm] = useState<Form>(() => blank());
   const [error, setError] = useState<string | null>(null);
-  const chat = useRef<Window | null>(null);
-  const notifyId = useId();
+  const ids = useId();
+  // An approver's decision (or a change to the leave types) shows up here without a reload.
+  useRefreshOnChange(useLive().leave);
 
-  const t = offered.find((x) => x.id === form.type) ?? null;
+  // The chosen type, or (if it was just turned off) the first one still offered.
+  const t = offered.find((x) => x.id === form.type) ?? offered.find((x) => !isMenstrual(x)) ?? offered[0] ?? null;
   const menstrual = isMenstrual(t);
   const days = leaveDays(form.from, form.to, holidays).length;
 
-  const apply = useAction(applyForLeaveAction, {
-    onSuccess: () => {
-      const tab = chat.current;
-      chat.current = null;
-      if (tab && t) tab.location.href = `https://wa.me/?text=${encodeURIComponent(whatsappText(me.name, t, form.from, form.to, days, form.reason))}`;
-      setForm(blank(form.type));
-    },
-    onError: (r) => {
-      chat.current?.close();
-      chat.current = null;
-      setError(r.error);
-    },
-  });
+  const apply = useAction(applyForLeaveAction, { onSuccess: () => setForm(blank(form.type)), onError: (r) => setError(r.error) });
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setError(null);
@@ -84,13 +59,7 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   const submit = () => {
     const problem = requestProblem({ employee: me, type: t, from: form.from, to: form.to, reason: form.reason }, book, "self");
     if (problem) return setError(problem);
-    if (form.whatsapp) {
-      // Opened now, while this still counts as the click (browsers block tabs opened after waiting for the server).
-      const tab = window.open("about:blank", "_blank");
-      if (tab) tab.opener = null;
-      chat.current = tab;
-    }
-    void apply.run({ typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason.trim(), notifyInApp: form.inApp, notifyWhatsapp: form.whatsapp });
+    void apply.run({ typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason.trim() });
   };
 
   const history = [...data.requests].sort((a, b) => b.from.localeCompare(a.from) || b.createdAt.localeCompare(a.createdAt));
@@ -102,25 +71,28 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
       {offered.length ? (
         <div role="list" aria-label="Leave balances" className="pm-stagger grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2">
           {offered.map((type) => {
+            // The balance only goes down once leave is approved; days waiting for a decision are shown beside it.
             const avail = book.available(type, me.id, book.month);
+            const left = book.balance(type, me.id, book.month).left;
             const taken = book.taken(me.id, type.id, year);
-            const sub = isMenstrual(type)
-              ? `this month · ${fmtDays(taken)} of ${fmtDays(type.quota)} taken this year`
-              : `of ${fmtDays(avail.of)} days · ${fmtDays(taken)} taken${avail.held ? ` · ${fmtDays(avail.held)} pending` : ""}`;
-            const share = isMenstrual(type) ? (type.quota ? taken / type.quota : 0) : avail.of ? (taken + avail.held) / avail.of : 0;
+            const pending = avail.held ? ` · ${fmtDays(avail.held)} pending approval` : "";
+            const sub = isMenstrual(type) ? `this month · ${fmtDays(taken)} of ${fmtDays(type.quota)} taken this year${pending}` : `of ${fmtDays(avail.of)} days · ${fmtDays(taken)} taken${pending}`;
+            const whole = isMenstrual(type) ? type.quota : avail.of;
+            const share = (n: number) => `${Math.round(Math.min(1, whole ? n / whole : 0) * 100)}%`;
             const tag = isMenstrual(type) ? "Paid" : type.paid ? null : "Unpaid";
             return (
-              <div key={type.id} role="listitem" aria-label={`${type.name}: ${fmtDays(avail.left)} available`} className="flex flex-col gap-1.5 rounded-[20px] bg-card p-4 shadow-raised">
+              <div key={type.id} role="listitem" aria-label={`${type.name}: ${fmtDays(left)} left`} className="flex flex-col gap-1.5 rounded-[20px] bg-card p-4 shadow-raised">
                 <div className="flex h-5 items-center gap-2">
                   <span className="flex-1 truncate text-xs text-muted">{type.name}</span>
                   {tag && <span className={`flex h-5 items-center rounded-pill px-2 text-[10px] font-medium ${tag === "Paid" ? "bg-[rgba(62,155,82,.22)]" : "bg-chip-2"}`}>{tag}</span>}
                 </div>
                 <span className="text-[28px] font-light leading-[34px]">
-                  {fmtDays(avail.left)}
-                  <span className="text-xs text-muted"> available</span>
+                  {fmtDays(left)}
+                  <span className="text-xs text-muted"> left</span>
                 </span>
-                <div className="h-1.5 overflow-hidden rounded-pill bg-surface">
-                  <div className="h-full rounded-pill bg-primary" style={{ width: `${Math.round(Math.min(1, share) * 100)}%` }} />
+                <div className="flex h-1.5 overflow-hidden rounded-pill bg-surface" aria-hidden="true">
+                  <div className="h-full bg-primary transition-[width] duration-500" style={{ width: share(taken) }} />
+                  <div className="h-full bg-primary/35 transition-[width] duration-500" style={{ width: share(avail.held) }} />
                 </div>
                 <span className="text-[11px] text-muted">{sub}</span>
               </div>
@@ -132,8 +104,8 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
       )}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] items-start gap-2">
-        <section aria-labelledby={`${notifyId}-apply`} className={`${PANEL} gap-3`}>
-          <h2 id={`${notifyId}-apply`} className="m-0 text-sm font-medium">
+        <section aria-labelledby={`${ids}-apply`} className={`${PANEL} gap-3`}>
+          <h2 id={`${ids}-apply`} className="m-0 text-sm font-medium">
             Apply for leave
           </h2>
           <label className="flex flex-col gap-1.5">
@@ -186,35 +158,18 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
               ? `Menstrual Leave is 1 paid day, credited monthly. Pick a date in ${monthName}.`
               : `${days ? `${dayWord(days)}, Sundays and holidays excluded.` : "No working days selected."} Leave is deducted from your balance once approved.`}
           </span>
-          <div role="group" aria-labelledby={notifyId} className="flex flex-col gap-1.5 pt-1.5">
-            <span id={notifyId} className={LABEL}>
-              Notify approvers by
-            </span>
-            <label className={`${CHECK_ROW} cursor-pointer`}>
-              <input type="checkbox" checked={form.inApp} onChange={(ev) => set("inApp", ev.target.checked)} className={`${CHECKBOX} cursor-pointer`} />
-              <span className="flex-1">In-app notification</span>
-              <span className="text-[11px] text-muted">Optional</span>
-            </label>
-            <label className={CHECK_ROW}>
-              <input type="checkbox" checked disabled className={CHECKBOX} />
-              <span className="flex-1">Email</span>
-              <span className="text-[11px] text-muted">Required</span>
-            </label>
-            <label className={`${CHECK_ROW} cursor-pointer`}>
-              <input type="checkbox" checked={form.whatsapp} onChange={(ev) => set("whatsapp", ev.target.checked)} className={`${CHECKBOX} cursor-pointer`} />
-              <span className="flex-1">WhatsApp</span>
-              <span className="text-[11px] text-muted">Optional</span>
-            </label>
-            <span className="text-[11px] text-muted">Email is sent for every leave request and can&apos;t be turned off.</span>
-          </div>
+          <p className="m-0 flex items-center gap-2.5 rounded-[12px] bg-field px-3 py-2.5 text-xs leading-[17px] text-muted">
+            <Icon name="email" size={15} className="flex-none text-primary" />
+            Your leave request will be sent to the designated approver via email.
+          </p>
           <FormError message={error} />
           <Button onClick={submit} loading={apply.pending} disabled={!offered.length} className="w-full">
             Submit leave request
           </Button>
         </section>
 
-        <section aria-labelledby={`${notifyId}-history`} className={`${PANEL} gap-2`}>
-          <h2 id={`${notifyId}-history`} className="m-0 text-sm font-medium">
+        <section aria-labelledby={`${ids}-history`} className={`${PANEL} gap-2`}>
+          <h2 id={`${ids}-history`} className="m-0 text-sm font-medium">
             Leave history
           </h2>
           {history.length ? (
@@ -223,20 +178,20 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
                 const type = types.get(r.typeId);
                 const st = LEAVE_STATUS[r.status];
                 const n = leaveDays(r.from, r.to, holidays).length;
-                const note = isMenstrual(type) ? "Paid leave" : r.reason || "—";
-                const decided = r.status === "REJECTED" && r.rejectionReason ? ` · Rejected: ${r.rejectionReason}` : "";
+                const note = isMenstrual(type) ? "Paid leave" : r.reason || "No reason given";
                 return (
-                  <li key={r.id} className="flex min-h-12 items-center gap-2.5 rounded-[14px] bg-chip-2 px-3 py-1.5">
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-[13px]">
+                  <li key={r.id} className="flex flex-col gap-1 rounded-[14px] bg-chip-2 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="min-w-0 flex-1 truncate text-[13px]">
                         {type?.name ?? "Leave"} · {dayWord(n)}
                       </span>
-                      <span className="truncate text-[11px] text-muted" title={`${formatRange(r.from, r.to)} · ${note}${decided}`}>
-                        {formatRange(r.from, r.to)} · {note}
-                        {decided}
-                      </span>
+                      <StatusPill color={st.color}>{st.label}</StatusPill>
                     </div>
-                    <StatusPill color={st.color}>{st.label}</StatusPill>
+                    <span className="break-words text-[11px] text-muted">
+                      {formatRange(r.from, r.to)} · {note}
+                    </span>
+                    <span className="text-[11px] text-muted">{decisionLine(r, st.label)}</span>
+                    {r.remarks && <span className="break-words text-xs">Remarks: {r.remarks}</span>}
                   </li>
                 );
               })}

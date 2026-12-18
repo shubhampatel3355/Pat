@@ -7,18 +7,20 @@ export const leaveRequestInputSchema = z.object({
   from: isoDate,
   to: isoDate,
   reason: text(500),
-  notifyInApp: z.boolean(),
-  notifyWhatsapp: z.boolean(),
 });
 
 /** An employee applying for their own leave: the same, without choosing who it's for. */
 export const myLeaveRequestInputSchema = leaveRequestInputSchema.omit({ userId: true });
 
+/** Approve or reject, with optional remarks for the employee (in the email and their history). */
 export const leaveDecisionInputSchema = z.object({
   id: z.uuid(),
   decision: z.enum(["APPROVED", "REJECTED"]),
-  reason: text(300),
+  remarks: text(300),
 });
+
+/** Turn a leave type off (no new requests) or on again. */
+export const leaveTypeActiveInputSchema = z.object({ id: z.uuid(), active: z.boolean() });
 
 export const holidayInputSchema = z.object({
   id: z.uuid().nullable(),

@@ -23,8 +23,13 @@ export interface EmailJob {
   attachments?: AttachmentSpec[];
   /** Send from this person's own mailbox when possible (see sendMail); otherwise from the system address on their behalf. */
   sendAs?: { address: string; name: string };
-  /** Audit context for "email sent" entries. */
+  /** Audit context for "email sent" entries (and "couldn't be delivered" ones). */
   audit?: { module: string; entityType?: string; entityId?: string };
+  /**
+   * Who to tell in the app if the email still can't be delivered once every retry has failed, and what to say. The
+   * person who acted, so they know to pass the news on another way.
+   */
+  failNotice?: { userId: string; text: string; href?: string };
 }
 
 export interface ReminderJob {

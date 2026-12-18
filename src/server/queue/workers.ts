@@ -40,6 +40,26 @@ async function handleEmail(job: EmailJob) {
   }
 }
 
+/**
+ * The last try at an email failed: leave a trail in the module's activity and tell whoever the job names, so a leave
+ * decision or a request doesn't go unheard just because the mail server refused it.
+ */
+export async function emailUndelivered(job: EmailJob, err: unknown) {
+  if (job.audit) {
+    await writeAudit(db, {
+      actor: null,
+      module: job.audit.module as never,
+      action: "email",
+      text: `Email “${job.subject}” to ${job.to} couldn't be delivered: ${errorText(err).slice(0, 200)}`,
+      entityType: job.audit.entityType,
+      entityId: job.audit.entityId,
+    });
+  }
+  if (job.failNotice) {
+    await db.notification.create({ data: { userId: job.failNotice.userId, kind: "email", text: job.failNotice.text, href: job.failNotice.href ?? null } });
+  }
+}
+
 async function maintenance() {
   const purged = await purgeRateLimits(24);
   const tokens = await db.authToken.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 7 * 86_400_000) } } });
@@ -74,7 +94,18 @@ async function runWorkers(): Promise<void> {
       throw err;
     }
   };
-  await boss.work<EmailJob>(QUEUES.email, { batchSize: 1 }, logged<EmailJob>(QUEUES.email, handleEmail));
+  // Emails get their retry metadata, so the last failed try can be told apart and reported (emailUndelivered).
+  await boss.work<EmailJob, unknown, { batchSize: 1; includeMetadata: true }>(QUEUES.email, { batchSize: 1, includeMetadata: true }, async ([job]) => {
+    if (!job) return;
+    try {
+      await handleEmail(job.data);
+    } catch (err) {
+      const last = job.retryCount >= job.retryLimit;
+      logger.error({ queue: QUEUES.email, jobId: job.id, retry: job.retryCount, last, err: errorText(err) }, "job failed");
+      if (last) await emailUndelivered(job.data, err).catch((e: unknown) => logger.error({ jobId: job.id, err: errorText(e) }, "couldn't record the undelivered email"));
+      throw err;
+    }
+  });
   await boss.work<ReminderJob>(QUEUES.reminder, { batchSize: 1 }, logged<ReminderJob>(QUEUES.reminder, async (data) => reminderHandler?.(data)));
   await boss.work(QUEUES.maintenance, async () => maintenance());
   await boss.schedule(QUEUES.maintenance, "0 3 * * *", {}, { tz: "Asia/Kolkata" });

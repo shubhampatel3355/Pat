@@ -1,9 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import pg from "pg";
 import { E2E } from "./accounts";
-import { mailTo, signIn, skipIntro } from "./helpers";
+import { mailTo, signIn, skipIntro, testDatabaseUrl } from "./helpers";
 
-test.beforeEach(async ({ page, baseURL }) => skipIntro(page, baseURL!));
+// Emails from earlier runs stay in the dev mail folder: each test only reads the ones sent since it started.
+let started = new Date();
+test.beforeEach(async ({ page, baseURL }) => {
+  started = new Date(Date.now() - 1_000);
+  await skipIntro(page, baseURL!);
+});
 // The employee's test picks up the leave types, holiday and requests the approvers' test leaves behind.
 test.describe.configure({ mode: "serial" });
 
@@ -43,6 +49,13 @@ async function openLeave(page: Page) {
   await expect(page.getByRole("heading", { name: "Leave Management", exact: true })).toBeVisible();
 }
 
+/** The plain text of the newest email this test sent to `to` with `subject` in its subject, once it says `says`. */
+async function mailText(to: string, subject: string, says: string) {
+  let text = "";
+  await expect.poll(async () => (text = (await mailTo(to, subject, started))?.text ?? ""), { timeout: 30_000 }).toContain(says);
+  return text;
+}
+
 async function newRequest(page: Page, r: { employee: string; type?: string; from: string; to?: string; reason?: string }) {
   await page.getByRole("button", { name: "New request" }).click();
   const drawer = page.getByRole("dialog", { name: "New leave request" });
@@ -72,6 +85,8 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await typeDrawer.getByRole("button", { name: "Add leave type" }).click();
   await expect(typeDrawer).toBeHidden();
   await expect(page.getByRole("heading", { name: "Casual Leave" })).toBeVisible();
+  // A new type is on: employees can request it straight away.
+  await expect(page.getByRole("switch", { name: "Offer Casual Leave to employees" })).toHaveAttribute("aria-checked", "true");
 
   // A holiday isn't a leave day.
   await page.getByRole("tab", { name: "Holidays" }).click();
@@ -95,8 +110,12 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(neha).toContainText(fmt(monday));
   await expect(neha).toContainText("2 days");
   await expect(neha).toContainText("Family function");
-  // The other approvers are emailed (not the one who added it).
-  await expect.poll(() => mailTo(E2E.partner.email, "Leave request: Neha Sharma"), { timeout: 30_000 }).not.toBeNull();
+  // The other approvers are emailed (not the one who added it), with everything needed to decide.
+  const asked = await mailText(E2E.partner.email, "Leave request: Neha Sharma · Casual Leave", "Family function");
+  expect(asked).toContain(`Dates: ${fmt(monday)} – ${fmt(wednesday)} · 2 days (Sundays and holidays excluded)`);
+  expect(asked).toContain("Reason: Family function");
+  expect(asked).toContain("Balance: 12 of 12 days of Casual Leave left this year, before this request");
+  expect(asked).toContain("by Anita Mathew, on Neha's behalf");
 
   // The same dates can't be booked twice.
   const again = await newRequest(page, { employee: "Neha Sharma", type: "Casual Leave", from: wednesday, to: wednesday, reason: "Again" });
@@ -104,12 +123,24 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(again.getByText("Neha Sharma already has leave on those dates")).toBeVisible();
   await again.getByRole("button", { name: "Cancel" }).click();
 
-  // Any one approver's decision is final; Neha hears by email.
+  // Any one approver's decision is final. Approving shows the balance it leaves, and takes remarks for Neha.
   await neha.getByRole("button", { name: "Approve Neha Sharma's Casual Leave" }).click();
+  const approve = page.getByRole("dialog", { name: "Approve leave request" });
+  await expect(approve).toContainText("After approval: 10 of 12 days of Casual Leave left this year");
+  await approve.getByLabel("Remarks (optional)").fill("Enjoy the function");
+  await approve.getByRole("button", { name: "Approve leave" }).click();
+  await expect(approve).toBeHidden();
+  await expect(page.getByText("Leave approved · Neha Sharma has been emailed")).toBeVisible();
   await expect(page.getByText("All caught up. No requests are waiting for approval.")).toBeVisible();
   await page.getByRole("radio", { name: /^Approved · 1$/ }).click();
-  await expect(page.getByRole("article", { name: "Neha Sharma, Casual Leave, Approved" })).toContainText("Approved by Anita Mathew");
-  await expect.poll(() => mailTo(E2E.employee.email, "Leave approved"), { timeout: 30_000 }).not.toBeNull();
+  const approved = page.getByRole("article", { name: "Neha Sharma, Casual Leave, Approved" });
+  await expect(approved).toContainText("Approved by Anita Mathew");
+  await expect(approved).toContainText("Remarks: Enjoy the function");
+  // Neha hears by email: the decision, the remarks and what's left.
+  const told = await mailText(E2E.employee.email, "Leave approved: Casual Leave", "Enjoy the function");
+  expect(told).toContain(`Your Casual Leave for ${fmt(monday)} – ${fmt(wednesday)} (2 days) was approved by Anita Mathew.`);
+  expect(told).toContain("Remarks: Enjoy the function");
+  expect(told).toContain("Balance: 10 of 12 days of Casual Leave left this year.");
 
   // Nobody decides their own request.
   await newRequest(page, { employee: "Anita Mathew", type: "Casual Leave", from: thursday, to: thursday, reason: "Doctor's appointment" });
@@ -118,7 +149,7 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(own).toContainText("This is your own request, so another approver has to decide it.");
   await expect(own.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 
-  // A partner rejects it, with a reason Anita gets by email.
+  // A partner rejects it, with remarks Anita gets by email.
   const partnerContext = await browser.newContext();
   const partner = await partnerContext.newPage();
   await skipIntro(partner, baseURL!);
@@ -126,12 +157,12 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await openLeave(partner);
   await partner.getByRole("button", { name: "Reject Anita Mathew's Casual Leave" }).click();
   const reject = partner.getByRole("dialog", { name: "Reject leave request" });
-  await reject.getByLabel("Reason (optional)").fill("Month-end close");
+  await reject.getByLabel("Remarks (optional)").fill("Month-end close");
   await reject.getByRole("button", { name: "Reject request" }).click();
   await expect(reject).toBeHidden();
   await expect(partner.getByText("All caught up. No requests are waiting for approval.")).toBeVisible();
   await partnerContext.close();
-  await expect.poll(() => mailTo(E2E.admin.email, "Leave rejected"), { timeout: 30_000 }).not.toBeNull();
+  expect(await mailText(E2E.admin.email, "Leave rejected: Casual Leave", "Month-end close")).toContain("Remarks: Month-end close");
 
   // Who has taken leave: Neha's 2 days of Casual Leave, 10 left; Menstrual Leave doesn't apply until her gender is set.
   await page.reload();
@@ -201,10 +232,18 @@ test("employees apply for their own leave and see their balances and history", a
 
   // What the approvers recorded: 2 days of Casual Leave taken, and a Menstrual Leave day that was rejected.
   const balances = page.getByRole("list", { name: "Leave balances" });
-  await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 available" })).toContainText("of 12 days · 2 taken");
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 left" })).toContainText("of 12 days · 2 taken");
   const history = page.getByRole("list", { name: "Your leave requests" });
-  await expect(history.getByRole("listitem").filter({ hasText: fmt(monday) })).toContainText("Casual Leave · 2 days");
+  const first = history.getByRole("listitem").filter({ hasText: fmt(monday) });
+  await expect(first).toContainText("Casual Leave · 2 days");
+  await expect(first).toContainText("Approved by Anita Mathew");
+  await expect(first).toContainText("Remarks: Enjoy the function");
   await expect(history.getByRole("listitem").filter({ hasText: fmt(approverMensDay) })).toContainText("Rejected");
+
+  // Approvers are always told by email: there's nothing to choose.
+  await expect(page.getByText("Your leave request will be sent to the designated approver via email.")).toBeVisible();
+  await expect(page.getByText("Notify approvers by")).toHaveCount(0);
+  await expect(page.getByText(/WhatsApp/)).toHaveCount(0);
 
   // Casual Leave needs no reason from the employee, and waits for an approver.
   const from = addDays(monday, 14);
@@ -214,12 +253,17 @@ test("employees apply for their own leave and see their balances and history", a
   await page.getByLabel("To", { exact: true }).fill(to);
   await expect(page.getByText("2 days, Sundays and holidays excluded.")).toBeVisible();
   await page.getByRole("button", { name: "Submit leave request" }).click();
-  await expect(page.getByText(/^Casual Leave requested · \d+ approvers? emailed \+ in-app$/)).toBeVisible();
+  await expect(page.getByText(/^Casual Leave requested · emailed to \d+ approvers?$/)).toBeVisible();
   const casual = history.getByRole("listitem").filter({ hasText: fmt(from) });
   await expect(casual).toContainText("Casual Leave · 2 days");
   await expect(casual).toContainText("Pending");
-  await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 available" })).toContainText("2 pending");
-  await expect.poll(() => mailTo(E2E.admin.email, "Leave request: Neha Sharma · Casual Leave"), { timeout: 30_000 }).not.toBeNull();
+  await expect(casual).toContainText("waiting for an approver");
+  // The balance only goes down on approval; the pending days are shown beside it.
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 left" })).toContainText("of 12 days · 2 taken · 2 pending approval");
+  const asked = await mailText(E2E.admin.email, "Leave request: Neha Sharma · Casual Leave", `Dates: ${fmt(from)}`);
+  expect(asked).toContain(`Dates: ${fmt(from)} – ${fmt(to)} · 2 days (Sundays and holidays excluded)`);
+  expect(asked).toContain("Reason: none given");
+  expect(asked).toContain("Balance: 10 of 12 days of Casual Leave left this year, before this request");
 
   // The same dates can't be booked twice.
   await page.getByLabel("From").fill(to);
@@ -234,12 +278,12 @@ test("employees apply for their own leave and see their balances and history", a
   await page.getByLabel("From").fill(day);
   await expect(page.getByLabel("To", { exact: true })).toHaveValue(day);
   await page.getByRole("button", { name: "Submit leave request" }).click();
-  await expect(page.getByText(/^Menstrual Leave applied · .* · Paid · \d+ approvers? emailed \+ in-app$/)).toBeVisible();
+  await expect(page.getByText(/^Menstrual Leave applied · .* · Paid · emailed to \d+ approvers?$/)).toBeVisible();
   const mens = history.getByRole("listitem").filter({ hasText: fmt(day) });
   await expect(mens).toContainText("Menstrual Leave · 1 day");
   await expect(mens).toContainText("Approved");
-  await expect(balances.getByRole("listitem", { name: "Menstrual Leave: 0 available" })).toBeVisible();
-  await expect.poll(() => mailTo(E2E.admin.email, "Leave taken: Neha Sharma · Menstrual Leave"), { timeout: 30_000 }).not.toBeNull();
+  await expect(balances.getByRole("listitem", { name: "Menstrual Leave: 0 left" })).toBeVisible();
+  await expect.poll(() => mailTo(E2E.admin.email, "Leave taken: Neha Sharma · Menstrual Leave", started), { timeout: 30_000 }).not.toBeNull();
 
   // Approvers see it as approved automatically, with nothing to decide.
   const adminContext = await browser.newContext();
@@ -251,4 +295,206 @@ test("employees apply for their own leave and see their balances and history", a
   await admin.getByRole("radio", { name: /^Approved · \d+$/ }).click();
   await expect(admin.getByRole("article", { name: "Neha Sharma, Menstrual Leave, Approved" })).toContainText("Approved automatically");
   await adminContext.close();
+});
+
+/** Matches a date on its own, so "5 Jan 2026" doesn't also find "15 Jan 2026". */
+const on = (iso: string) => new RegExp(`(?<!\\d)${fmt(iso)}`);
+
+test("requests and decisions reach the other screen without a reload, with remarks, balances and emails", async ({ page, browser, baseURL }) => {
+  // Neha keeps Leaves open; Arjun, a partner, keeps Leave Management open on another screen. Neither reloads, so each
+  // step waits for the other screen's next live poll (every 15 seconds).
+  test.setTimeout(300_000);
+  await signIn(page, E2E.employee.email, E2E.employee.password);
+  await page.goto("/leaves");
+  const balances = page.getByRole("list", { name: "Leave balances" });
+  const mine = (iso: string) => page.getByRole("list", { name: "Your leave requests" }).getByRole("listitem").filter({ hasText: on(iso) });
+  const casualCard = balances.getByRole("listitem", { name: /^Casual Leave: / });
+
+  const partnerContext = await browser.newContext();
+  const partner = await partnerContext.newPage();
+  await skipIntro(partner, baseURL!);
+  await signIn(partner, E2E.partner.email, E2E.partner.password);
+  await openLeave(partner);
+  await expect(partner.getByRole("radio", { name: "Pending · 1" })).toBeVisible();
+  const pending = (iso: string) => partner.getByRole("article", { name: "Neha Sharma, Casual Leave, Pending" }).filter({ hasText: on(iso) });
+  const approve = partner.getByRole("dialog", { name: "Approve leave request" });
+
+  // Neha applies, and it turns up in Arjun's pending list on its own.
+  const wedding = addDays(monday, 21);
+  const weddingEnd = addDays(monday, 22);
+  await page.getByLabel("Leave type").selectOption({ label: "Casual Leave" });
+  await page.getByLabel("From").fill(wedding);
+  await page.getByLabel("To", { exact: true }).fill(weddingEnd);
+  await page.getByLabel("Reason (optional)").fill("Sister's wedding");
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText(/^Casual Leave requested · emailed to \d+ approvers?$/)).toBeVisible();
+  await expect(pending(wedding)).toContainText("Sister's wedding", { timeout: 30_000 });
+  await expect(partner.getByRole("radio", { name: "Pending · 2" })).toBeVisible();
+  const asked = await mailText(E2E.partner.email, "Leave request: Neha Sharma · Casual Leave", "Sister's wedding");
+  expect(asked).toContain(`Dates: ${fmt(wedding)} – ${fmt(weddingEnd)} · 2 days (Sundays and holidays excluded)`);
+  expect(asked).toContain("Balance: 10 of 12 days of Casual Leave left this year, before this request");
+
+  // Arjun approves with remarks: Neha's page shows the decision, the remarks and the new balance.
+  await pending(wedding).getByRole("button", { name: "Approve Neha Sharma's Casual Leave" }).click();
+  await expect(approve).toContainText("After approval: 8 of 12 days of Casual Leave left this year");
+  await approve.getByLabel("Remarks (optional)").fill("Have a lovely time");
+  await approve.getByRole("button", { name: "Approve leave" }).click();
+  await expect(partner.getByText("Leave approved · Neha Sharma has been emailed")).toBeVisible();
+  await expect(mine(wedding)).toContainText("Approved by Arjun Rao", { timeout: 30_000 });
+  await expect(mine(wedding)).toContainText("Remarks: Have a lovely time");
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 left" })).toContainText("of 12 days · 4 taken · 2 pending approval");
+  const approvedMail = await mailText(E2E.employee.email, `Leave approved: Casual Leave · ${fmt(wedding)}`, "Have a lovely time");
+  expect(approvedMail).toContain(`Your Casual Leave for ${fmt(wedding)} – ${fmt(weddingEnd)} (2 days) was approved by Arjun Rao.`);
+  expect(approvedMail).toContain("Remarks: Have a lovely time");
+  expect(approvedMail).toContain("Balance: 8 of 12 days of Casual Leave left this year.");
+
+  // Arjun rejects the earlier request: nothing is deducted, and the held days are free again.
+  const handover = addDays(monday, 14);
+  await pending(handover).getByRole("button", { name: "Reject Neha Sharma's Casual Leave" }).click();
+  const reject = partner.getByRole("dialog", { name: "Reject leave request" });
+  await reject.getByLabel("Remarks (optional)").fill("Clashes with the site handover");
+  await reject.getByRole("button", { name: "Reject request" }).click();
+  await expect(partner.getByText("Leave rejected · Neha Sharma has been emailed")).toBeVisible();
+  await expect(partner.getByText("All caught up. No requests are waiting for approval.")).toBeVisible();
+  await expect(mine(handover)).toContainText("Rejected by Arjun Rao", { timeout: 30_000 });
+  await expect(mine(handover)).toContainText("Remarks: Clashes with the site handover");
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 left" })).toContainText("of 12 days · 4 taken");
+  await expect(casualCard).not.toContainText("pending approval");
+  const rejectedMail = await mailText(E2E.employee.email, "Leave rejected: Casual Leave", "site handover");
+  expect(rejectedMail).toContain("Remarks: Clashes with the site handover");
+  expect(rejectedMail).not.toContain("Balance:");
+
+  // More days than are left can't be requested: 9 working days (a Sunday in between) against 8.
+  await page.getByLabel("Leave type").selectOption({ label: "Casual Leave" });
+  await page.getByLabel("From").fill(addDays(monday, 35));
+  await page.getByLabel("To", { exact: true }).fill(addDays(monday, 44));
+  await expect(page.getByText("9 days, Sundays and holidays excluded.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText("Only 8 days of Casual Leave left")).toBeVisible();
+
+  // An approval can't take a balance below zero either. Neha asks for 2 days, then the quota is cut to the 4 she's taken.
+  const trip = addDays(monday, 28);
+  await page.getByLabel("From").fill(trip);
+  await page.getByLabel("To", { exact: true }).fill(addDays(trip, 1));
+  await page.getByLabel("Reason (optional)").fill("Short trip");
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(mine(trip)).toContainText("Pending");
+  await expect(pending(trip)).toBeVisible({ timeout: 30_000 });
+
+  const setQuota = async (days: string) => {
+    await partner.getByRole("tab", { name: "Leave types" }).click();
+    await partner.getByRole("button", { name: "Edit Casual Leave" }).click();
+    const edit = partner.getByRole("dialog", { name: "Edit leave type" });
+    await edit.getByLabel("Annual quota (days)").fill(days);
+    await edit.getByLabel("Monthly credit (days)").fill(days);
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await expect(edit).toBeHidden();
+    await partner.getByRole("tab", { name: /^Leave requests/ }).click();
+  };
+  await setQuota("4");
+  // Neha's balance follows the new quota without a reload.
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 0 left" })).toContainText("of 4 days · 4 taken · 2 pending approval", { timeout: 30_000 });
+  await pending(trip).getByRole("button", { name: "Approve Neha Sharma's Casual Leave" }).click();
+  await expect(approve.getByRole("alert")).toHaveText("Neha Sharma has only 0 days of Casual Leave left this year, so this can't be approved. Reject it, or raise the leave type's quota first.");
+  await expect(approve.getByRole("button", { name: "Approve leave" })).toBeDisabled();
+  await approve.getByRole("button", { name: "Cancel" }).click();
+  await setQuota("12");
+
+  // The server checks again when the approval lands: here the quota is cut behind the open dialog's back.
+  const url = testDatabaseUrl();
+  if (url) {
+    await pending(trip).getByRole("button", { name: "Approve Neha Sharma's Casual Leave" }).click();
+    await expect(approve).toContainText("After approval: 6 of 12 days of Casual Leave left this year");
+    const db = new pg.Client({ connectionString: url });
+    await db.connect();
+    try {
+      await db.query("UPDATE leave_types SET annual_quota = 4, monthly_credit = 4 WHERE name = 'Casual Leave'");
+      await approve.getByRole("button", { name: "Approve leave" }).click();
+      await expect(partner.getByText("Neha Sharma has only 0 days of Casual Leave left this year, so approving 2 days would take it below zero. Reject it, or raise the leave type's quota first.")).toBeVisible();
+    } finally {
+      await db.query("UPDATE leave_types SET annual_quota = 12, monthly_credit = 12 WHERE name = 'Casual Leave'");
+      await db.end();
+    }
+    await expect(pending(trip)).toBeVisible();
+  }
+
+  // Turning Casual Leave off takes it off Neha's form and balances; her history and the pending request stay.
+  await partner.getByRole("tab", { name: "Leave types" }).click();
+  const offer = partner.getByRole("switch", { name: "Offer Casual Leave to employees" });
+  await offer.click();
+  await expect(partner.getByText("Casual Leave is off · no new requests, and its history stays")).toBeVisible();
+  await expect(offer).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveText(["Menstrual Leave"], { timeout: 30_000 });
+  await expect(casualCard).toHaveCount(0);
+  await expect(mine(wedding)).toContainText("Approved");
+  await expect(mine(trip)).toContainText("Pending");
+  // Approvers can't add it for anyone either.
+  await partner.getByRole("tab", { name: /^Leave requests/ }).click();
+  const drawer = await newRequest(partner, { employee: "Neha Sharma · Sales", from: trip });
+  await expect(drawer.getByLabel("Leave type").locator("option")).toHaveText(["Menstrual Leave"]);
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+
+  // On again: back on her form, with the same balance.
+  await partner.getByRole("tab", { name: "Leave types" }).click();
+  await offer.click();
+  await expect(partner.getByText("Casual Leave is on · employees can request it")).toBeVisible();
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveCount(2, { timeout: 30_000 });
+  await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 left" })).toBeVisible();
+  await partnerContext.close();
+});
+
+test("an email that can't be delivered is reported to whoever it was sent for", async ({ page }) => {
+  const url = testDatabaseUrl();
+  test.skip(!url, "Needs the e2e database");
+  const subject = `E2E undeliverable ${Date.now()}`;
+  const notice = `We couldn't email nobody@e2e.test about ${subject}. Let them know another way.`;
+  const db = new pg.Client({ connectionString: url! });
+  await db.connect();
+  try {
+    const ids = Object.fromEntries((await db.query<{ email: string; id: string }>("SELECT email, id FROM users WHERE email = ANY($1)", [[E2E.partner.email, E2E.employee.email]])).rows.map((r) => [r.email, r.id]));
+    const arjun = ids[E2E.partner.email]!;
+    const neha = ids[E2E.employee.email]!;
+
+    // Every leave email says who to tell if it never arrives: whoever applied, or whoever decided.
+    const jobs = (await db.query<{ data: { subject: string; failNotice?: { userId: string; href?: string } } }>(
+      "SELECT data FROM pgboss.job WHERE name = 'email-send' AND data->'audit'->>'module' = 'Leave' ORDER BY created_on DESC",
+    )).rows.map((r) => r.data);
+    expect(jobs.find((j) => j.subject.startsWith("Leave approved: Casual Leave"))?.failNotice).toMatchObject({ userId: arjun, href: "/leave" });
+    expect(jobs.find((j) => j.subject.startsWith("Leave request: Neha Sharma · Casual Leave"))?.failNotice).toMatchObject({ userId: neha, href: "/leaves" });
+
+    // An email that fails on its last try (here its only try: the attachment can't be made) is audited and told in the app.
+    const request = (await db.query<{ id: string }>("SELECT id FROM leave_requests ORDER BY created_at DESC LIMIT 1")).rows[0]!;
+    const { PgBoss } = await import("pg-boss");
+    const boss = new PgBoss({ connectionString: url!, schema: "pgboss", supervise: false, schedule: false, migrate: false });
+    await boss.start();
+    try {
+      await boss.send(
+        "email-send",
+        {
+          to: "nobody@e2e.test",
+          subject,
+          html: "<p>Test</p>",
+          text: "Test",
+          attachments: [{ kind: "e2e-missing" }],
+          audit: { module: "Leave", entityType: "LeaveRequest", entityId: request.id },
+          failNotice: { userId: arjun, text: notice, href: "/leave" },
+        },
+        { retryLimit: 0 },
+      );
+    } finally {
+      await boss.stop({ graceful: false });
+    }
+    await expect
+      .poll(async () => (await db.query("SELECT href FROM notifications WHERE user_id = $1 AND kind = 'email' AND text = $2", [arjun, notice])).rows, { timeout: 30_000 })
+      .toEqual([{ href: "/leave" }]);
+    const audit = (await db.query<{ text: string }>("SELECT text FROM audit_logs WHERE module = 'Leave' AND text LIKE $1", [`Email “${subject}”%`])).rows;
+    expect(audit.map((a) => a.text)).toEqual([`Email “${subject}” to nobody@e2e.test couldn't be delivered: No attachment renderer registered for e2e-missing`]);
+  } finally {
+    await db.end();
+  }
+
+  // Arjun sees it in the bell.
+  await signIn(page, E2E.partner.email, E2E.partner.password);
+  await page.getByRole("button", { name: /^Notifications, \d+ unread$/ }).click();
+  await expect(page.getByText(notice, { exact: true })).toBeVisible();
 });

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { formatDate } from "@/lib/dates";
 import { dayWord, fmtDays, formatRange, isMenstrual, LEAVE_STATUS, type LeaveStatus } from "@/lib/leave";
 import { decideLeaveAction } from "@/server/actions/leave";
-import type { LeaveRequestDto } from "@/server/services/leave";
+import type { LeaveRequestDto, LeaveTypeDto } from "@/server/services/leave";
 import { Avatar, EmptyState, StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
 import { cn } from "../ui/cn";
@@ -15,6 +15,7 @@ import { useAction } from "../ui/toast";
 import type { LeaveModel } from "./model";
 
 export type LeaveFilter = LeaveStatus | "ALL";
+type Decision = "APPROVED" | "REJECTED";
 
 const FILTERS: { value: LeaveFilter; label: string }[] = [
   { value: "PENDING", label: "Pending" },
@@ -73,25 +74,33 @@ export function LeaveRequests({
   onFilter: (f: LeaveFilter) => void;
   onOpenHistory: (userId: string) => void;
 }) {
-  const [rejecting, setRejecting] = useState<LeaveRequestDto | null>(null);
-  const [reason, setReason] = useState("");
-  const [decided, setDecided] = useState<string | null>(null);
+  // Approving and rejecting both go through a short review, where the approver can add remarks for the employee.
+  const [deciding, setDeciding] = useState<{ r: LeaveRequestDto; decision: Decision } | null>(null);
+  const [remarks, setRemarks] = useState("");
   const decide = useAction(decideLeaveAction, {
     onSuccess: () => {
-      setRejecting(null);
-      setReason("");
+      setDeciding(null);
+      setRemarks("");
     },
-    onError: () => setRejecting(null),
+    onError: () => setDeciding(null),
   });
-  const run = (r: LeaveRequestDto, decision: "APPROVED" | "REJECTED", why = "") => {
-    setDecided(r.id);
-    void decide.run({ id: r.id, decision, reason: why });
+  const open = (r: LeaveRequestDto, decision: Decision) => {
+    setRemarks("");
+    setDeciding({ r, decision });
   };
 
   const all = m.data.requests;
   const count = (f: LeaveFilter) => (f === "ALL" ? all.length : all.filter((r) => r.status === f).length);
   const rows = all.filter((r) => filter === "ALL" || r.status === filter);
-  const rejectType = rejecting ? m.type.get(rejecting.typeId) : null;
+  const balanceOf = (r: LeaveRequestDto, t: LeaveTypeDto) => m.book.balance(t, r.userId, isMenstrual(t) ? r.from.slice(0, 7) : m.book.month);
+  const review = deciding && (() => {
+    const { r, decision } = deciding;
+    const t = m.type.get(r.typeId)!;
+    const e = m.emp.get(r.userId)!;
+    const days = m.book.daysOf(m.span.get(r.id)!).length;
+    const bal = balanceOf(r, t);
+    return { r, decision, t, e, days, bal, after: bal.left - days, approve: decision === "APPROVED" };
+  })();
 
   return (
     <section aria-label="Leave requests" className="flex flex-col gap-3">
@@ -102,9 +111,8 @@ export function LeaveRequests({
           const t = m.type.get(r.typeId)!;
           const st = LEAVE_STATUS[r.status];
           const days = m.book.daysOf(m.span.get(r.id)!).length;
-          const bal = m.book.balance(t, r.userId, isMenstrual(t) ? r.from.slice(0, 7) : m.book.month);
+          const bal = balanceOf(r, t);
           const own = r.userId === m.me;
-          const busy = decide.pending && decided === r.id;
           return (
             <article
               key={r.id}
@@ -143,29 +151,23 @@ export function LeaveRequests({
               </div>
               {r.status === "PENDING" && !own && (
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => run(r, "APPROVED")} loading={busy && !rejecting} disabled={decide.pending} aria-label={`Approve ${e.name}'s ${t.name}`}>
+                  <Button onClick={() => open(r, "APPROVED")} disabled={decide.pending} aria-label={`Approve ${e.name}'s ${t.name}`}>
                     Approve
                   </Button>
-                  <SoftButton
-                    disabled={decide.pending}
-                    onClick={() => {
-                      setReason("");
-                      setRejecting(r);
-                    }}
-                    aria-label={`Reject ${e.name}'s ${t.name}`}
-                    className="h-10 px-5 text-[13px]"
-                  >
+                  <SoftButton disabled={decide.pending} onClick={() => open(r, "REJECTED")} aria-label={`Reject ${e.name}'s ${t.name}`} className="h-10 px-5 text-[13px]">
                     Reject
                   </SoftButton>
                 </div>
               )}
               {r.status === "PENDING" && own && <span className="text-xs text-muted">This is your own request, so another approver has to decide it.</span>}
               {r.status !== "PENDING" && (
-                <span className="text-xs text-muted">
-                  {r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}
-                  {r.decidedAt ? ` · ${r.decidedAt}` : ""}
-                  {r.status === "REJECTED" ? (r.rejectionReason ? ` · ${r.rejectionReason}` : " · No reason given") : ""}
-                </span>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted">
+                    {r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}
+                    {r.decidedAt ? ` · ${r.decidedAt}` : ""}
+                  </span>
+                  {r.remarks ? <span className="break-words text-[13px] leading-[19px]">Remarks: {r.remarks}</span> : r.status === "REJECTED" && <span className="text-xs text-muted">No remarks given</span>}
+                </div>
               )}
             </article>
           );
@@ -176,27 +178,47 @@ export function LeaveRequests({
       </div>
 
       <Modal
-        open={!!rejecting}
-        onClose={() => setRejecting(null)}
-        title="Reject leave request"
-        subtitle={rejecting && rejectType ? `${m.emp.get(rejecting.userId)?.name} · ${rejectType.name} · ${formatRange(rejecting.from, rejecting.to)} · ${dayWord(m.book.daysOf(m.span.get(rejecting.id)!).length)}` : undefined}
+        open={!!review}
+        onClose={() => setDeciding(null)}
+        title={review?.approve ? "Approve leave request" : "Reject leave request"}
+        subtitle={review ? `${review.e.name} · ${review.t.name} · ${formatRange(review.r.from, review.r.to)} · ${dayWord(review.days)}` : undefined}
         width={460}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setRejecting(null)}>
+            <Button variant="secondary" onClick={() => setDeciding(null)}>
               Cancel
             </Button>
-            <Button onClick={() => rejecting && run(rejecting, "REJECTED", reason)} loading={decide.pending}>
-              Reject request
+            <Button onClick={() => review && void decide.run({ id: review.r.id, decision: review.decision, remarks })} loading={decide.pending} disabled={!!review?.approve && review.after < 0}>
+              {review?.approve ? "Approve leave" : "Reject request"}
             </Button>
           </>
         }
       >
+        {review?.approve &&
+          (review.after < 0 ? (
+            <span role="alert" className="rounded-[14px] bg-chip-2 px-3 py-2.5 text-[13px] leading-[19px] text-danger">
+              {review.e.name} has only {dayWord(Math.max(0, review.bal.left))} of {review.t.name} left {review.bal.unit}, so this can&apos;t be approved. Reject it, or raise the leave type&apos;s quota first.
+            </span>
+          ) : (
+            <span className="rounded-[14px] bg-primary-tint px-3 py-2.5 text-[13px] leading-[19px]">
+              After approval: {fmtDays(review.after)} of {fmtDays(review.bal.of)} days of {review.t.name} left {review.bal.unit}
+            </span>
+          ))}
         <label className="flex flex-col gap-1.5">
-          <span className={LABEL}>Reason (optional)</span>
-          <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={300} placeholder="Shared with the employee in the email" className={inputClass("light", "resize-none px-3.5 py-2.5")} data-autofocus />
+          <span className={LABEL}>Remarks (optional)</span>
+          <textarea
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            rows={3}
+            maxLength={300}
+            placeholder={review?.approve ? "e.g. Enjoy the time off" : "e.g. It's the month-end close; could you move it a week?"}
+            className={inputClass("light", "resize-none px-3.5 py-2.5")}
+            data-autofocus
+          />
         </label>
-        <span className="text-xs text-muted">The employee is emailed and notified in-app. The request leaves every approver&apos;s pending list.</span>
+        <span className="text-xs text-muted">
+          {review ? review.e.name.split(" ")[0] : "They"} will be emailed{remarks.trim() ? " with your remarks" : ""} and notified in the app. The request leaves every approver&apos;s pending list.
+        </span>
       </Modal>
     </section>
   );

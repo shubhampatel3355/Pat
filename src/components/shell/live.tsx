@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { StorageUsage } from "@/lib/storage-quota";
 import { STORAGE_EVENT } from "@/lib/upload-client";
@@ -37,6 +38,8 @@ export interface LiveSnapshot {
   newAchievements: LiveAchievement[];
   /** What the person's uploads take up, against their allowance (the vault's storage bar). */
   storage: StorageUsage;
+  /** Changes when the leave someone's leave page shows changes (useRefreshOnChange on those pages). */
+  leave: string;
 }
 
 interface LiveContextValue extends LiveSnapshot {
@@ -107,4 +110,18 @@ export function useLive() {
   const ctx = useContext(LiveContext);
   if (!ctx) throw new Error("useLive must be used inside <LiveProvider>");
   return ctx;
+}
+
+/**
+ * Re-renders the page from the server when `stamp` (a value from the live snapshot) changes, so a page open on one
+ * screen picks up what someone did on another without a reload. Not on first render.
+ */
+export function useRefreshOnChange(stamp: string) {
+  const router = useRouter();
+  const seen = useRef(stamp);
+  useEffect(() => {
+    if (seen.current === stamp) return;
+    seen.current = stamp;
+    router.refresh();
+  }, [stamp, router]);
 }

@@ -51,10 +51,10 @@ test("a task reminds in the app or by email, with no WhatsApp option, and on a p
   await expect(dialog.getByRole("switch")).toHaveText(["In-app", "Email"]);
   await expect(dialog.getByText("WhatsApp")).toHaveCount(0);
 
-  // The due date and time sit side by side.
+  // The due date and time sit side by side (within a pixel: the dialog may still be scaling in).
   const date = await dialog.getByLabel("Due date").boundingBox();
   const time = await dialog.getByLabel("Due time").boundingBox();
-  expect(Math.round(date!.y)).toBe(Math.round(time!.y));
+  expect(Math.abs(date!.y - time!.y)).toBeLessThan(2);
   expect(date!.x + date!.width).toBeLessThanOrEqual(time!.x);
 
   await dialog.getByPlaceholder("e.g. Send cost sheet to Vikram").fill(TITLE);

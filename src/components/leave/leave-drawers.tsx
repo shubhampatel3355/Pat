@@ -1,24 +1,22 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
-import { formatDate } from "@/lib/dates";
+import { useId, useState } from "react";
 import { dayWord, fmtDays, formatRange, GENDER_LABEL, type Gender, isMenstrual, LEAVE_STATUS, leaveDays, MENSTRUAL_RULE, requestProblem } from "@/lib/leave";
 import { createLeaveRequestAction, setLeaveProfileAction } from "@/server/actions/leave";
 import type { LeaveEmployeeDto, LeaveTypeDto } from "@/server/services/leave";
 import { Avatar, StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
+import { Icon } from "../ui/icon";
 import { Drawer } from "../ui/overlay";
 import { useAction } from "../ui/toast";
-import type { LeaveModel } from "./model";
+import { decisionLine, type LeaveModel } from "./model";
 
 const SELECT = inputClass("light", "h-11 cursor-pointer px-3");
+/** The leave types that apply to someone (some are for one gender only). */
 const typesFor = (types: LeaveTypeDto[], e: LeaveEmployeeDto | undefined) => types.filter((t) => !t.gender || t.gender === e?.gender);
-
-/** What the approvers get on WhatsApp (*…* is bold there). */
-function whatsappText(e: LeaveEmployeeDto, t: LeaveTypeDto, from: string, to: string, days: number, reason: string) {
-  return [`*Leave request · ${e.name}*`, `Type: ${t.name}`, `Dates: ${formatRange(from, to)} (${dayWord(days)})`, ...(isMenstrual(t) || !reason.trim() ? [] : [`Reason: ${reason.trim()}`]), "Please approve or reject it in Pat Michaels OS → Leave Management."].join("\n");
-}
+/** …of those, the ones taking new requests. */
+const offeredTo = (types: LeaveTypeDto[], e: LeaveEmployeeDto | undefined) => typesFor(types, e).filter((t) => t.active);
 
 interface RequestForm {
   emp: string;
@@ -26,8 +24,6 @@ interface RequestForm {
   from: string;
   to: string;
   reason: string;
-  inApp: boolean;
-  whatsapp: boolean;
 }
 
 /** An approver adds a request for someone, under the same rules as when an employee applies. */
@@ -35,34 +31,26 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
   const { employees, types } = m.data;
   const blank = (): RequestForm => {
     const e = employees[0];
-    return { emp: e?.id ?? "", type: typesFor(types, e)[0]?.id ?? "", from: m.today, to: m.today, reason: "", inApp: true, whatsapp: false };
+    return { emp: e?.id ?? "", type: offeredTo(types, e)[0]?.id ?? "", from: m.today, to: m.today, reason: "" };
   };
   const [form, setForm] = useState<RequestForm>(blank);
   const [error, setError] = useState<string | null>(null);
-  const chat = useRef<Window | null>(null);
-  const notifyId = useId();
 
   const e = m.emp.get(form.emp);
-  const offered = typesFor(types, e);
-  const t = offered.find((x) => x.id === form.type) ?? null;
+  const offered = offeredTo(types, e);
+  // The chosen type, or (if it was just turned off) the first one still offered.
+  const t = offered.find((x) => x.id === form.type) ?? offered[0] ?? null;
   const days = leaveDays(form.from, form.to, m.holidays).length;
   const menstrual = isMenstrual(t);
   const avail = t && e ? m.book.available(t, e.id, menstrual ? form.from.slice(0, 7) : m.book.month) : null;
-  const restricted = e && !e.gender ? types.filter((x) => x.gender) : [];
+  const restricted = e && !e.gender ? types.filter((x) => x.gender && x.active) : [];
 
   const create = useAction(createLeaveRequestAction, {
     onSuccess: (r) => {
-      const tab = chat.current;
-      chat.current = null;
-      if (tab && e && t) tab.location.href = `https://wa.me/?text=${encodeURIComponent(whatsappText(e, t, form.from, form.to, days, form.reason))}`;
       setForm(blank());
       if (r.data?.id) onCreated(r.data.id);
     },
-    onError: (r) => {
-      chat.current?.close();
-      chat.current = null;
-      setError(r.error);
-    },
+    onError: (r) => setError(r.error),
   });
 
   const set = <K extends keyof RequestForm>(k: K, v: RequestForm[K]) => {
@@ -71,7 +59,7 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
   };
   const pickEmployee = (id: string) => {
     const next = m.emp.get(id);
-    const allowed = typesFor(types, next);
+    const allowed = offeredTo(types, next);
     setError(null);
     setForm((f) => ({ ...f, emp: id, type: allowed.some((x) => x.id === f.type) ? f.type : (allowed[0]?.id ?? "") }));
   };
@@ -80,13 +68,7 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
     if (!e) return setError("Pick an employee");
     const problem = requestProblem({ employee: e, type: t, from: form.from, to: form.to, reason: form.reason }, m.book);
     if (problem) return setError(problem);
-    if (form.whatsapp) {
-      // Opened now, while this still counts as the click (browsers block tabs opened after waiting for the server).
-      const tab = window.open("about:blank", "_blank");
-      if (tab) tab.opener = null;
-      chat.current = tab;
-    }
-    void create.run({ userId: e.id, typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason, notifyInApp: form.inApp, notifyWhatsapp: form.whatsapp });
+    void create.run({ userId: e.id, typeId: t!.id, from: form.from, to: form.to, reason: menstrual ? "" : form.reason });
   };
 
   return (
@@ -178,23 +160,10 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
           <textarea value={form.reason} maxLength={500} onChange={(ev) => set("reason", ev.target.value)} rows={3} placeholder="Short reason for the approvers" className={inputClass("light", "resize-none px-3.5 py-2.5")} />
         </label>
       )}
-      <div role="group" aria-labelledby={notifyId} className="flex flex-col gap-2 rounded-row bg-surface p-3">
-        <span id={notifyId} className="px-1 text-xs font-medium text-muted">
-          Notify approvers by
-        </span>
-        <label className="flex items-center gap-2.5 text-[13px]">
-          <input type="checkbox" checked disabled className="h-[18px] w-[18px] accent-primary" />
-          Email <span className="text-[11px] text-muted">Always on, required</span>
-        </label>
-        <label className="flex cursor-pointer items-center gap-2.5 text-[13px]">
-          <input type="checkbox" checked={form.inApp} onChange={(ev) => set("inApp", ev.target.checked)} className="h-[18px] w-[18px] accent-primary" />
-          In-app
-        </label>
-        <label className="flex cursor-pointer items-center gap-2.5 text-[13px]">
-          <input type="checkbox" checked={form.whatsapp} onChange={(ev) => set("whatsapp", ev.target.checked)} className="h-[18px] w-[18px] accent-primary" />
-          WhatsApp <span className="text-[11px] text-muted">Opens WhatsApp with the request typed in, to send to the approvers</span>
-        </label>
-      </div>
+      <p className="m-0 flex items-center gap-2.5 rounded-row bg-surface px-3 py-2.5 text-xs leading-[17px] text-muted">
+        <Icon name="email" size={15} className="flex-none text-primary" />
+        The request is emailed to the other approvers, and they see it in Leave Management.
+      </p>
       <FormError message={error} />
     </Drawer>
   );
@@ -206,6 +175,8 @@ export function HistoryDrawer({ m, userId, onClose }: { m: LeaveModel; userId: s
   const year = m.today.slice(0, 4);
   const rows = e ? m.data.requests.filter((r) => r.userId === e.id).sort((a, b) => b.from.localeCompare(a.from)) : [];
   const meta = e ? [e.title, e.department, e.gender ? GENDER_LABEL[e.gender] : null].filter(Boolean).join(" · ") : "";
+  // Types turned off still show while this person has requests for them.
+  const balances = e ? typesFor(m.data.types, e).filter((t) => t.active || rows.some((r) => r.typeId === t.id)) : [];
 
   return (
     <Drawer open={!!e} onClose={onClose} title={e?.name ?? ""} subtitle={meta}>
@@ -216,7 +187,7 @@ export function HistoryDrawer({ m, userId, onClose }: { m: LeaveModel; userId: s
             <span className="min-w-0 truncate text-xs text-muted">{e.email}</span>
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-1.5">
-            {typesFor(m.data.types, e).map((t) => {
+            {balances.map((t) => {
               const b = m.book.balance(t, e.id);
               return (
                 <div key={t.id} className="flex flex-col gap-0.5 rounded-row bg-surface px-3 py-2.5">
@@ -253,11 +224,8 @@ export function HistoryDrawer({ m, userId, onClose }: { m: LeaveModel; userId: s
                     {formatRange(r.from, r.to)} · {dayWord(m.book.daysOf(m.span.get(r.id)!).length)}
                   </span>
                   {!isMenstrual(t) && r.reason && <span className="text-xs text-muted">{r.reason}</span>}
-                  <span className="text-xs text-muted">
-                    {r.status === "PENDING"
-                      ? `Applied ${formatDate(r.appliedOn)} · awaiting a decision`
-                      : `${r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}${r.decidedAt ? ` · ${r.decidedAt}` : ""}${r.status === "REJECTED" && r.rejectionReason ? ` · ${r.rejectionReason}` : ""}`}
-                  </span>
+                  <span className="text-xs text-muted">{decisionLine(r, st.label)}</span>
+                  {r.remarks && <span className="break-words text-xs">Remarks: {r.remarks}</span>}
                 </div>
               );
             })}

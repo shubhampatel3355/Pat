@@ -33,6 +33,20 @@ the database are run from the Postgres resource's **Terminal** in Coolify (`psql
   Google sign-in, when configured, relies on Google's own 2-step verification instead.
 - **What each role may do**: Settings → Roles & permissions (owners only). Changes apply immediately and are audited.
 
+## Leave
+
+- **Who approves**: everyone with **Manage leave** (Settings → Roles & permissions; owners and admins by default). Any
+  one approver's decision is final, and nobody decides their own request.
+- **Leave types**: Leave Management → **Leave types** → **Add leave type** (name, annual quota, monthly credit,
+  carry-forward, paid, who it's for). It's on as soon as it's saved, and every employee it applies to sees it on
+  Leaves. The switch on its card turns it off: no new requests, while its history, balances and pending requests stay.
+  A type with requests can't be deleted; turn it off instead. Menstrual Leave is built in and its rules are fixed.
+- **Balances**: credit accrues monthly up to the annual quota. Days are only deducted on approval. Pending days are held,
+  so they can't be asked for twice. Sundays and holidays (Leave Management → Holidays) aren't leave days.
+- **Emails**: approvers are emailed every new request; the employee is emailed the decision with the approver's
+  remarks. If an email still fails after its last retry, the person who sent it (the employee who applied, or the
+  approver who decided) gets a bell notice to tell them another way, and it's in the audit log (module Leave).
+
 ## Money corrections (never edit these tables by hand)
 
 | Mistake | Fix in the app |

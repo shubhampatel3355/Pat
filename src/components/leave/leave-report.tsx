@@ -45,7 +45,8 @@ export function LeaveReport({ m, onOpenHistory }: { m: LeaveModel; onOpenHistory
   const [f, setF] = useState<Filters>(blank);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ k: SortKey; d: 1 | -1 }>({ k: "name", d: 1 });
-  const types = m.data.types;
+  // Types that are turned off and were never used would only add empty columns.
+  const types = useMemo(() => m.data.types.filter((t) => t.active || t.used), [m.data.types]);
 
   const years = useMemo(() => {
     const ys = new Set([thisYear, String(Number(thisYear) - 1), ...m.data.requests.map((r) => r.from.slice(0, 4))]);
