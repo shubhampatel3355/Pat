@@ -38,7 +38,7 @@ async function main() {
     await prisma.$executeRaw`DELETE FROM tally_ledgers`;
     // Nothing has been read from the Tally PC yet: every report is due, and Settings waits for the PC.
     await prisma.$executeRaw`DELETE FROM tally_sync_reports`;
-    await prisma.$executeRaw`DELETE FROM settings WHERE key IN ('tally.books', 'tally.agent', 'tally.payheads')`;
+    await prisma.$executeRaw`DELETE FROM settings WHERE key IN ('tally.books', 'tally.agent')`;
     // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;

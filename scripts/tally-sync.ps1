@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Copies TallyPrime's payroll and books into Pat Michaels OS. Runs on the Windows PC where TallyPrime is open.
+  Copies TallyPrime's books into Pat Michaels OS (the Finance page). Runs on the Windows PC where TallyPrime is open.
 
 .DESCRIPTION
   Every 30 minutes it asks the app which reports are due, asks TallyPrime for them (http://localhost:9000 by default)
@@ -492,7 +492,7 @@ function Register-SyncTask([string]$Name) {
   # A run stops starting new reports after 25 minutes, but one may still be finishing a large month: allow 2 hours
   # before Windows stops it. A run never overlaps the next: that one is skipped.
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-  Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description "Copies TallyPrime's payroll and books into Pat Michaels OS every 30 minutes while this user is signed in ($PSCommandPath)." -Force | Out-Null
+  Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Settings $settings -Description "Copies TallyPrime's books into Pat Michaels OS every 30 minutes while this user is signed in ($PSCommandPath)." -Force | Out-Null
   Write-Log "Setup: scheduled '$Name' every 30 minutes while $env:USERNAME is signed in (first run at $((Get-Date).AddMinutes(30).ToString('HH:mm')))." -Color Green
 }
 

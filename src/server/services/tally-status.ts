@@ -1,10 +1,9 @@
 import "server-only";
 import { isoDateIST } from "@/lib/dates";
 import { shortMonthLabel } from "@/lib/payroll";
-import { bookRange, dayBookKey, freshness, isDue, MASTERS_KEY, monthOfKey, monthsStored, PAYROLL_KEY, RUN_EVERY, SCHEDULE, streamOf, type Freshness, type Stream } from "../tally/schedule";
+import { bookRange, dayBookKey, freshness, isDue, MASTERS_KEY, monthOfKey, monthsStored, RUN_EVERY, SCHEDULE, streamOf, type Freshness, type Stream } from "../tally/schedule";
 import { agentState, reportStates, type StoredReport } from "../tally/state";
 import { tallyBooksState } from "./finance-tally";
-import { tallySyncState } from "./payroll";
 
 /**
  * The TallyPrime sync as the integration panel in Settings shows it: whether the Tally PC is in touch, how fresh each
@@ -45,7 +44,6 @@ export interface TallyStatusDto {
     /** The Tally PC still runs a sync program from before version 2 (it can't upload as it goes). */
     outdated: boolean;
   };
-  payrollSyncedAt: string | null;
   accountsSyncedAt: string | null;
   streams: TallyStreamDto[];
   /** Day Book months from April of last financial year to this month, and how many are in. */
@@ -60,8 +58,7 @@ export interface TallyStatusDto {
 }
 
 export function reportLabel(key: string): string {
-  if (key === PAYROLL_KEY) return "Payroll and pay heads";
-  if (key === MASTERS_KEY) return "Groups and ledgers";
+  if (key === MASTERS_KEY) return "Groups, ledgers and pay heads";
   const month = monthOfKey(key);
   return month ? `Day Book, ${shortMonthLabel(month)}` : key;
 }
@@ -70,9 +67,9 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const latest = (...ds: (Date | null | undefined)[]) => ds.reduce<Date | null>((a, d) => (d && (!a || d > a) ? d : a), null);
 
 export async function tallyStatus(now = new Date(), today = isoDateIST(now)): Promise<TallyStatusDto> {
-  const [rows, agent, payrollState, booksState] = await Promise.all([reportStates(), agentState(), tallySyncState(), tallyBooksState()]);
+  const [rows, agent, booksState] = await Promise.all([reportStates(), agentState(), tallyBooksState()]);
   const range = bookRange(today);
-  const keys = [PAYROLL_KEY, MASTERS_KEY, ...range.map(dayBookKey)];
+  const keys = [MASTERS_KEY, ...range.map(dayBookKey)];
   const row = (key: string): StoredReport | undefined => rows.get(key);
 
   // The connection: when the PC last got in touch, and whether TallyPrime answered it then.
@@ -92,8 +89,7 @@ export async function tallyStatus(now = new Date(), today = isoDateIST(now)): Pr
   const olderDone = olderRows.filter((r) => r?.lastSuccessAt).length;
   const oldestCheck = olderDone === older.length ? olderRows.reduce<Date | null>((a, r) => (!a || r!.lastSuccessAt! < a ? r!.lastSuccessAt! : a), null) : null;
   const streams: TallyStreamDto[] = [
-    stream("payroll", PAYROLL_KEY, "Payroll and pay heads"),
-    stream("masters", MASTERS_KEY, "Groups and ledgers"),
+    stream("masters", MASTERS_KEY, "Groups, ledgers and pay heads"),
     stream("current", dayBookKey(current), `This month's vouchers (${shortMonthLabel(current)})`),
     stream("previous", dayBookKey(previous), `Last month's vouchers (${shortMonthLabel(previous)})`),
     {
@@ -125,8 +121,7 @@ export async function tallyStatus(now = new Date(), today = isoDateIST(now)): Pr
   const bookKeys = [MASTERS_KEY, ...range.map(dayBookKey)];
   return {
     connection: { state, lastSeenAt: iso(seen), version: agent.version, host: agent.host, outdated: Boolean(seen) && !(Number(agent.version?.split(".")[0]) >= 2) },
-    // Before reports were tracked one by one, the payroll and the books kept their own "last synced".
-    payrollSyncedAt: iso(latest(row(PAYROLL_KEY)?.lastSuccessAt, payrollState.success ? new Date(payrollState.success.at) : null)),
+    // Before reports were tracked one by one, the books kept their own "last synced".
     accountsSyncedAt: iso(latest(...bookKeys.map((k) => row(k)?.lastSuccessAt), booksState.success ? new Date(booksState.success.at) : null)),
     streams,
     backfill: { done: monthsStored(range, rows, booksState.hashes).length, total: range.length, from: range[0]!, to: current },

@@ -718,6 +718,7 @@ model Payslip {
 }
 
 /// An employee as TallyPrime's payroll names them, and who they are in the app (matched by name, or linked by hand).
+/// No longer used since 18 Dec 2026, when payslips went back to being calculated in the app; kept so nothing is lost.
 model TallyEmployee {
   id             String   @id @default(uuid(7)) @db.Uuid
   /// The employee's name in Tally, as its payroll vouchers refer to them.
@@ -733,7 +734,8 @@ model TallyEmployee {
   @@map("tally_employees")
 }
 
-/// One employee's pay for a month as TallyPrime's payroll vouchers have it; replaced on every sync.
+/// One employee's pay for a month as TallyPrime's payroll vouchers had it. No longer used since 18 Dec 2026, when payslips
+/// went back to being calculated in the app; kept so nothing is lost.
 model TallyPayslip {
   id              String   @id @default(uuid(7)) @db.Uuid
   period          String

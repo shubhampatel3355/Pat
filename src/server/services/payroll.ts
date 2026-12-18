@@ -3,10 +3,9 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { PayrollRunStatus } from "@/generated/prisma/enums";
 import { dateToIso, isoDateIST } from "@/lib/dates";
 import { toPaise } from "@/lib/money";
-import { computePayslip, daysPaidFor, longMonthLabel, monthEnd, payslipFromTally, statementOptions, statementPeriod, sumComponents, type PayslipComponents, type PayslipLine, type PayslipTotals, type StatementPeriod, type StatementType } from "@/lib/payroll";
+import { computePayslip, daysPaidFor, longMonthLabel, monthEnd, statementOptions, statementPeriod, sumComponents, type PayslipComponents, type PayslipTotals, type StatementPeriod, type StatementType } from "@/lib/payroll";
 import { initialsOf } from "../auth/session";
 import { db, type Tx } from "../db";
-import { payrollFromTally } from "../env";
 import { has, type SessionUser } from "../policy";
 
 /** Partners draw from the LLP, not through payroll. */
@@ -56,17 +55,7 @@ export function componentsOf(json: Prisma.JsonValue): PayslipComponents {
     basic: n(c.basic), hra: n(c.hra), special: n(c.special), commission: n(c.commission), incentive: n(c.incentive),
     pf: n(c.pf), pt: n(c.pt), tds: n(c.tds), other: n(c.other), daysInMonth: n(c.daysInMonth), daysPaid: n(c.daysPaid),
     tdsOverridden: c.tdsOverridden || undefined, note: c.note || undefined,
-    ...(c.source === "tally" ? { source: "tally" as const } : {}),
-    ...(Array.isArray(c.lines) ? { lines: linesOf(c.lines) } : {}),
   };
-}
-
-/** Stored pay head lines (TallyPrime payslips) → typed, dropping anything malformed. */
-export function linesOf(json: unknown): PayslipLine[] {
-  if (!Array.isArray(json)) return [];
-  return json.flatMap((l: Partial<PayslipLine>) =>
-    l && typeof l.name === "string" && (l.kind === "earning" || l.kind === "deduction") && typeof l.amount === "number" ? [{ name: l.name, kind: l.kind, amount: l.amount }] : [],
-  );
 }
 
 const runInclude = {
@@ -114,7 +103,6 @@ export async function latestRun(): Promise<RunDto | null> {
  * other deductions, TDS overrides, holds, notes) on existing payslips are kept.
  */
 export async function generatePayslips(tx: Tx, runId: string, period: string): Promise<number> {
-  if (payrollFromTally()) return payslipsFromTally(tx, runId, period);
   // One connection per transaction: queries run one after another.
   const users = await tx.user.findMany({ where: { ...ON_PAYROLL, ctcAnnualPaise: { gt: 0 } }, select: { id: true, ctcAnnualPaise: true, dateOfJoining: true } });
   const existing = await tx.payslip.findMany({ where: { runId } });
@@ -142,30 +130,6 @@ export async function generatePayslips(tx: Tx, runId: string, period: string): P
     count++;
   }
   return count;
-}
-
-/**
- * Creates or refreshes a run's payslips from TallyPrime's figures for the month (synced by server/tally/sync.ts): one per
- * linked employee on payroll. Notes and holds on existing payslips are kept; payslips of people no longer in Tally's
- * payroll for the month are removed, so the run always matches Tally.
- */
-async function payslipsFromTally(tx: Tx, runId: string, period: string): Promise<number> {
-  const rows = await tx.tallyPayslip.findMany({ where: { period, employee: { user: { is: ON_PAYROLL } } }, include: { employee: { select: { userId: true } } } });
-  const existing = await tx.payslip.findMany({ where: { runId } });
-  const kept = new Set<string>();
-  for (const row of rows) {
-    const userId = row.employee.userId!;
-    kept.add(userId);
-    const prev = existing.find((p) => p.userId === userId);
-    const slip = payslipFromTally(period, linesOf(row.lines), { note: prev ? componentsOf(prev.components).note : undefined });
-    const { gross, deductions, net, ...components } = slip;
-    const data = { grossPaise: BigInt(gross), deductionsPaise: BigInt(deductions), netPaise: BigInt(net), components: components as unknown as Prisma.InputJsonValue };
-    if (prev) await tx.payslip.update({ where: { id: prev.id }, data });
-    else await tx.payslip.create({ data: { ...data, runId, userId, period, periodType: "MONTHLY" } });
-  }
-  const gone = existing.filter((p) => !kept.has(p.userId)).map((p) => p.id);
-  if (gone.length) await tx.payslip.deleteMany({ where: { id: { in: gone } } });
-  return rows.length;
 }
 
 /** The Payroll table: everyone on payroll for managers, only themselves for others. */
@@ -221,68 +185,16 @@ export async function statementFor(userId: string, type: StatementType, key: str
   };
 }
 
-/**
- * Month a new run can be opened for: the month after the latest run, or the current month when there is none. With
- * TallyPrime, only once Tally's payroll for that month has synced (with no runs yet: the latest month Tally has).
- */
+/** Month a new run can be opened for: the month after the latest run, or the current month when there is none. */
 export async function nextRunPeriod(today = isoDateIST()): Promise<{ period: string; payDate: string } | null> {
-  const period = await nextPeriod(today);
-  if (!period) return null;
-  if (payrollFromTally() && !(await db.tallyPayslip.count({ where: { period } }))) return null;
-  return { period, payDate: monthEnd(period) };
-}
-
-async function nextPeriod(today: string): Promise<string | null> {
   const latest = await db.payrollRun.findFirst({ orderBy: { period: "desc" }, select: { period: true, status: true } });
   const current = today.slice(0, 7);
+  let period = current;
   if (latest) {
     if (latest.status !== "DISBURSED") return null;
     const [y, m] = latest.period.split("-").map(Number);
-    const period = m === 12 ? `${y! + 1}-01` : `${y}-${String(m! + 1).padStart(2, "0")}`;
-    return period > current ? null : period;
+    period = m === 12 ? `${y! + 1}-01` : `${y}-${String(m! + 1).padStart(2, "0")}`;
+    if (period > current) return null;
   }
-  if (!payrollFromTally()) return current;
-  const synced = await db.tallyPayslip.findFirst({ where: { period: { lte: current } }, orderBy: { period: "desc" }, select: { period: true } });
-  return synced?.period ?? current;
-}
-
-// ── TallyPrime ────────────────────────────────────────────────────────────────
-
-export interface TallySyncState {
-  /** The latest time the Tally PC got in touch, successful or not. */
-  attempt: { at: string; ok: boolean; message: string } | null;
-  /** The latest sync that read Tally's payroll. */
-  success: { at: string; periods: string[]; payslips: number; warnings: string[] } | null;
-}
-
-export const TALLY_SYNC_SETTING = "tally.sync";
-
-export async function tallySyncState(): Promise<TallySyncState> {
-  const row = await db.setting.findUnique({ where: { key: TALLY_SYNC_SETTING } });
-  const v = (row?.value ?? {}) as Partial<TallySyncState>;
-  return { attempt: v.attempt ?? null, success: v.success ?? null };
-}
-
-export interface TallyPanelDto extends TallySyncState {
-  /** The month the next run waits for from Tally, when it hasn't synced yet. */
-  waitingFor: string | null;
-  employees: { id: string; name: string; periods: string[]; user: { id: string; name: string } | null }[];
-  /** People on payroll not linked to anyone in Tally yet (for the link picker). */
-  unlinkedPeople: { id: string; name: string }[];
-}
-
-export async function tallyPanel(today = isoDateIST()): Promise<TallyPanelDto> {
-  const [state, employees, people, period] = await Promise.all([
-    tallySyncState(),
-    db.tallyEmployee.findMany({ orderBy: { name: "asc" }, include: { user: { select: { id: true, name: true } }, payslips: { select: { period: true }, orderBy: { period: "asc" } } } }),
-    db.user.findMany({ where: { ...ON_PAYROLL, tallyEmployee: { is: null } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    nextPeriod(today),
-  ]);
-  const waiting = period && !(await db.tallyPayslip.count({ where: { period } })) ? period : null;
-  return {
-    ...state,
-    waitingFor: waiting,
-    employees: employees.filter((e) => e.payslips.length || e.user).map((e) => ({ id: e.id, name: e.name, periods: e.payslips.map((p) => p.period), user: e.user })),
-    unlinkedPeople: people,
-  };
+  return { period, payDate: monthEnd(period) };
 }

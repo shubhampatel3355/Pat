@@ -5,7 +5,7 @@ import { formatDate, formatDayMonth } from "@/lib/dates";
 import { formatINR } from "@/lib/money";
 import { longMonthLabel, type StatementType } from "@/lib/payroll";
 import { approvePayrollAction, disbursePayrollAction, startPayrollRunAction } from "@/server/actions/payroll";
-import type { PayrollEmployeeDto, RunDto, TallyPanelDto } from "@/server/services/payroll";
+import type { PayrollEmployeeDto, RunDto } from "@/server/services/payroll";
 import { Avatar, EmptyState } from "../ui/bits";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -18,7 +18,6 @@ import { Cell, HeadCell, Row, RowHead, RowTable } from "../ui/row-table";
 import { useAction } from "../ui/toast";
 import { useDownload } from "../ui/use-download";
 import { PayslipReview } from "./payslip-review";
-import { TallyPanel } from "./tally-panel";
 
 const COLUMNS = "minmax(200px,1.2fr) 130px 120px 400px";
 const CARD = "flex flex-col gap-1.5 rounded-[20px] bg-card p-4 shadow-raised";
@@ -35,11 +34,9 @@ interface PayrollScreenProps {
   employees: PayrollEmployeeDto[];
   manager: boolean;
   canRun: boolean;
-  /** Set when payslips come from TallyPrime's payroll. */
-  tally: TallyPanelDto | null;
 }
 
-export function PayrollScreen({ run, next, employees, manager, canRun, tally }: PayrollScreenProps) {
+export function PayrollScreen({ run, next, employees, manager, canRun }: PayrollScreenProps) {
   const [review, setReview] = useState(false);
   const [confirm, setConfirm] = useState<"approve" | "disburse" | null>(null);
   const [starting, setStarting] = useState(false);
@@ -75,8 +72,6 @@ export function PayrollScreen({ run, next, employees, manager, canRun, tally }: 
           )
         }
       />
-
-      {manager && tally && <TallyPanel tally={tally} canRun={canRun} />}
 
       {manager && run && (
         <div className="pm-stagger grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] gap-2">
@@ -114,7 +109,7 @@ export function PayrollScreen({ run, next, employees, manager, canRun, tally }: 
           {[
             ["Net payout", formatINR(run.totals.net), `${run.totals.live} employee${run.totals.live === 1 ? "" : "s"} · ${run.totals.held} on hold`],
             ["Commission included", formatINR(run.totals.commission), "Paid with this run’s salaries"],
-            ["Deductions", formatINR(run.totals.deductions), tally ? "As in TallyPrime's payroll" : "PF 12% of basic · PT · TDS"],
+            ["Deductions", formatINR(run.totals.deductions), "PF 12% of basic · PT · TDS"],
           ].map(([k, v, sub]) => (
             <div key={k} className={CARD}>
               <span className="text-sm font-medium">{k}</span>
@@ -143,7 +138,7 @@ export function PayrollScreen({ run, next, employees, manager, canRun, tally }: 
         </RowTable>
       )}
 
-      <Presence value={review && run}>{(shown) => <PayslipReview run={shown} canEdit={canRun} fromTally={!!tally} onClose={() => setReview(false)} />}</Presence>
+      <Presence value={review && run}>{(shown) => <PayslipReview run={shown} canEdit={canRun} onClose={() => setReview(false)} />}</Presence>
       {run && (
         <ConfirmDialog
           open={confirm !== null}
@@ -161,7 +156,7 @@ export function PayrollScreen({ run, next, employees, manager, canRun, tally }: 
           onClose={() => setConfirm(null)}
         />
       )}
-      {starting && next && <StartRunModal next={next} fromTally={!!tally} onClose={() => setStarting(false)} />}
+      {starting && next && <StartRunModal next={next} onClose={() => setStarting(false)} />}
     </Page>
   );
 }
@@ -228,7 +223,7 @@ function EmployeeRow({ employee: e }: { employee: PayrollEmployeeDto }) {
   );
 }
 
-function StartRunModal({ next, fromTally, onClose }: { next: { period: string; payDate: string }; fromTally: boolean; onClose: () => void }) {
+function StartRunModal({ next, onClose }: { next: { period: string; payDate: string }; onClose: () => void }) {
   const [payDate, setPayDate] = useState(next.payDate);
   const [error, setError] = useState<string | null>(null);
   const start = useAction(startPayrollRunAction, { onSuccess: onClose, onError: (r) => setError(r.error) });
@@ -238,7 +233,7 @@ function StartRunModal({ next, fromTally, onClose }: { next: { period: string; p
       onClose={onClose}
       width={440}
       title={`Start ${longMonthLabel(next.period)} payroll`}
-      subtitle={fromTally ? "Payslips are copied from TallyPrime's payroll for review" : "Payslips are drafted from current CTCs for review"}
+      subtitle="Payslips are drafted from current CTCs for review"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -255,7 +250,7 @@ function StartRunModal({ next, fromTally, onClose }: { next: { period: string; p
         <input data-autofocus type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className={FIELD} />
       </label>
       <span className="flex items-center gap-1.5 text-xs text-muted">
-        <Icon name="clock" size={13} /> {fromTally ? "Only employees linked to someone here get a payslip." : "Partners are not on payroll; employees without a CTC are skipped."}
+        <Icon name="clock" size={13} /> Partners are not on payroll; employees without a CTC are skipped.
       </span>
       <FormError message={error} />
     </Modal>

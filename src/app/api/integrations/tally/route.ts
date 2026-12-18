@@ -13,7 +13,7 @@ import { ingestTallySync } from "@/server/tally/sync";
 /**
  * The sync program on the Tally PC (scripts/tally-sync.ps1):
  *  GET  → the export requests to put to TallyPrime: only the reports that are due (src/server/tally/schedule.ts);
- *  POST → TallyPrime's replies, which become each month's payslips and the books on the Finance page. Version 2 of
+ *  POST → TallyPrime's replies, which become the books on the Finance page (payroll isn't read from Tally). Version 2 of
  *         the program uploads each report as soon as Tally has answered; older versions upload the whole run at the
  *         end. Gzipped (a busy month's Day Book is large); a plain JSON body is read too.
  * Signed in with TALLY_SYNC_TOKEN; without it set, this doesn't exist.

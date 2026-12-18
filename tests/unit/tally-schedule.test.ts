@@ -21,7 +21,7 @@ const TODAY = "2026-12-17";
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
 const state = (key: string, patch: Partial<ReportState> = {}): ReportState => ({ key, lastAttemptAt: null, lastSuccessAt: null, lastError: null, failures: 0, retryAt: null, requestedAt: null, ...patch });
 const synced = (key: string, at: Date) => state(key, { lastAttemptAt: at, lastSuccessAt: at });
-const all = (at: Date) => new Map(["payroll", "masters", ...bookRange(TODAY).map((m) => `daybook|${m}`)].map((k) => [k, synced(k, at)]));
+const all = (at: Date) => new Map(["masters", ...bookRange(TODAY).map((m) => `daybook|${m}`)].map((k) => [k, synced(k, at)]));
 
 describe("which months are kept in step with TallyPrime", () => {
   it("runs from April of last financial year to this month; Finance needs this year's", () => {
@@ -34,7 +34,6 @@ describe("which months are kept in step with TallyPrime", () => {
   });
 
   it("tells this month, last month and earlier months apart, across the year's turn", () => {
-    expect(streamOf("payroll", TODAY)).toBe("payroll");
     expect(streamOf("masters", TODAY)).toBe("masters");
     expect(streamOf("daybook|2026-12", TODAY)).toBe("current");
     expect(streamOf("daybook|2026-11", TODAY)).toBe("previous");
@@ -58,11 +57,11 @@ describe("which months the app has", () => {
 });
 
 describe("when a report is due", () => {
-  it("is due when never read, every 30 minutes for the payroll and this month, daily for ledgers and last month", () => {
-    expect(isDue(undefined, "payroll", NOW)).toBe(true);
+  it("is due when never read, every 30 minutes for this month, daily for ledgers and last month", () => {
+    expect(isDue(undefined, "current", NOW)).toBe(true);
     // The program runs every 30 minutes, give or take: a report read at the last run is due at this one.
-    expect(isDue(synced("payroll", ago(28 * MINUTE)), "payroll", NOW)).toBe(true);
-    expect(isDue(synced("payroll", ago(15 * MINUTE)), "payroll", NOW)).toBe(false);
+    expect(isDue(synced("daybook|2026-12", ago(28 * MINUTE)), "current", NOW)).toBe(true);
+    expect(isDue(synced("daybook|2026-12", ago(15 * MINUTE)), "current", NOW)).toBe(false);
     expect(isDue(synced("masters", ago(23 * HOUR + 40 * MINUTE)), "masters", NOW)).toBe(true);
     expect(isDue(synced("masters", ago(20 * HOUR)), "masters", NOW)).toBe(false);
     expect(isDue(synced("daybook|2025-06", ago(6 * DAY)), "history", NOW)).toBe(false);
@@ -85,14 +84,14 @@ describe("when a report is due", () => {
 });
 
 describe("what a run asks for", () => {
-  it("starts with the payroll, the ledgers and the two latest months, then backfills a batch of earlier months, newest first", () => {
+  it("starts with the ledgers and the two latest months, then backfills a batch of earlier months, newest first", () => {
     const plan = dueReports(new Map(), TODAY, NOW).map((d) => d.key);
-    expect(plan.slice(0, 4)).toEqual(["payroll", "masters", "daybook|2026-12", "daybook|2026-11"]);
-    expect(plan.slice(4)).toHaveLength(HISTORY_PER_RUN);
-    expect(plan[4]).toBe("daybook|2026-10");
+    expect(plan.slice(0, 3)).toEqual(["masters", "daybook|2026-12", "daybook|2026-11"]);
+    expect(plan.slice(3)).toHaveLength(HISTORY_PER_RUN);
+    expect(plan[3]).toBe("daybook|2026-10");
     expect(plan[plan.length - 1]).toBe("daybook|2025-11");
     // Older programs upload everything at the end and are stopped after 10 minutes: they get a smaller batch.
-    expect(dueReports(new Map(), TODAY, NOW, HISTORY_PER_RUN_V1)).toHaveLength(4 + HISTORY_PER_RUN_V1);
+    expect(dueReports(new Map(), TODAY, NOW, HISTORY_PER_RUN_V1)).toHaveLength(3 + HISTORY_PER_RUN_V1);
   });
 
   it("carries on where an interrupted backfill stopped", () => {
@@ -100,16 +99,16 @@ describe("what a run asks for", () => {
     expect(dueReports(states, TODAY, NOW).map((d) => d.key)).toEqual(["daybook|2025-08", "daybook|2025-07", "daybook|2025-06", "daybook|2025-05", "daybook|2025-04"]);
   });
 
-  it("then asks only for what's due: every 30 minutes the payroll and this month, daily the ledgers and last month", () => {
+  it("then asks only for what's due: every 30 minutes this month, daily the ledgers and last month", () => {
     expect(dueReports(all(ago(10 * MINUTE)), TODAY, NOW)).toEqual([]);
-    expect(dueReports(all(ago(31 * MINUTE)), TODAY, NOW).map((d) => d.key)).toEqual(["payroll", "daybook|2026-12"]);
-    expect(dueReports(all(ago(25 * HOUR)), TODAY, NOW).map((d) => d.key)).toEqual(["payroll", "masters", "daybook|2026-12", "daybook|2026-11"]);
+    expect(dueReports(all(ago(31 * MINUTE)), TODAY, NOW).map((d) => d.key)).toEqual(["daybook|2026-12"]);
+    expect(dueReports(all(ago(25 * HOUR)), TODAY, NOW).map((d) => d.key)).toEqual(["masters", "daybook|2026-12", "daybook|2026-11"]);
   });
 
   it("checks earlier months again weekly, the longest unchecked first, a batch at a time", () => {
     const states = all(ago(1 * HOUR));
     for (const [i, m] of ["2025-07", "2025-05", "2026-02"].entries()) states.set(`daybook|${m}`, synced(`daybook|${m}`, ago((8 + i) * DAY)));
-    expect(dueReports(states, TODAY, NOW).map((d) => d.key)).toEqual(["payroll", "daybook|2026-12", "daybook|2026-02", "daybook|2025-05", "daybook|2025-07"]);
+    expect(dueReports(states, TODAY, NOW).map((d) => d.key)).toEqual(["daybook|2026-12", "daybook|2026-02", "daybook|2025-05", "daybook|2025-07"]);
     const everything = all(ago(8 * DAY));
     expect(dueReports(everything, TODAY, NOW).filter((d) => d.stream === "history")).toHaveLength(HISTORY_PER_RUN);
   });
@@ -117,16 +116,16 @@ describe("what a run asks for", () => {
   it("leaves out a month that is backing off after failures", () => {
     const states = all(ago(1 * HOUR));
     states.set("daybook|2025-06", state("daybook|2025-06", { lastAttemptAt: ago(5 * MINUTE), lastError: "Tally took too long", failures: 2, retryAt: new Date(NOW.getTime() + 25 * MINUTE) }));
-    expect(dueReports(states, TODAY, NOW).map((d) => d.key)).toEqual(["payroll", "daybook|2026-12"]);
+    expect(dueReports(states, TODAY, NOW).map((d) => d.key)).toEqual(["daybook|2026-12"]);
   });
 });
 
 describe("how fresh each kind of report is", () => {
   it("is up to date within its schedule and a run, due within three schedules, then out of date", () => {
-    expect(freshness(null, "payroll", NOW)).toBe("never");
-    expect(freshness(ago(40 * MINUTE), "payroll", NOW)).toBe("fresh");
-    expect(freshness(ago(80 * MINUTE), "payroll", NOW)).toBe("due");
-    expect(freshness(ago(3 * HOUR), "payroll", NOW)).toBe("stale");
+    expect(freshness(null, "current", NOW)).toBe("never");
+    expect(freshness(ago(40 * MINUTE), "current", NOW)).toBe("fresh");
+    expect(freshness(ago(80 * MINUTE), "current", NOW)).toBe("due");
+    expect(freshness(ago(3 * HOUR), "current", NOW)).toBe("stale");
     expect(freshness(ago(24 * HOUR), "masters", NOW)).toBe("fresh");
     expect(freshness(ago(2 * DAY), "previous", NOW)).toBe("due");
     expect(freshness(ago(4 * DAY), "previous", NOW)).toBe("stale");

@@ -38,11 +38,19 @@ interface Summary {
   reports: { key: string; ok: boolean; message: string }[];
 }
 
-/** "TallyPrime's" reply: the groups, the ledgers, today's vouchers for this month and an empty Day Book for the others. */
+/** Tally's pay head list: which expense ledgers are salaries. */
+const PAY_HEADS = `<ENVELOPE><BODY><DATA><COLLECTION><LEDGER NAME="Basic Pay"><PAYHEADTYPE>Earnings for Employees</PAYHEADTYPE></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>`;
+
+/** "TallyPrime's" reply: the groups, ledgers and pay heads, today's vouchers for this month and an empty Day Book for the others. */
 const answer = (r: { id: string }): Result => ({
   id: r.id,
   ok: true,
-  xml: r.id === "groups" ? TALLY_GROUPS : r.id === "ledgers" ? TALLY_LEDGERS : r.id === `daybook|${thisMonth()}` ? tallyDayBook(today().replace(/-/g, "")) : TALLY_EMPTY_DAY_BOOK,
+  xml:
+    r.id === "groups" ? TALLY_GROUPS
+    : r.id === "ledgers" ? TALLY_LEDGERS
+    : r.id === "payheads" ? PAY_HEADS
+    : r.id === `daybook|${thisMonth()}` ? tallyDayBook(today().replace(/-/g, ""))
+    : TALLY_EMPTY_DAY_BOOK,
 });
 
 /** What the sync program asks first on each run: the reports that are due. */
@@ -65,14 +73,13 @@ async function upload(request: APIRequestContext, results: Result[]): Promise<Su
   return (await res.json()) as Summary;
 }
 
-/** Runs of the sync program until no books are due (the payroll is tally.spec.ts's). Returns the last reply. */
+/** Runs of the sync program until nothing is due. Returns the last reply. */
 async function syncBooks(request: APIRequestContext): Promise<Summary | null> {
   let last: Summary | null = null;
   for (let run = 0; run < 5; run++) {
     const { requests, batches } = await plan(request);
-    const books = batches.filter((b) => b !== "payroll");
-    if (!books.length) return last;
-    for (const b of books) {
+    if (!batches.length) return last;
+    for (const b of batches) {
       last = await upload(request, batchOf(requests, b).map(answer));
       expect(last.ok, last.message).toBe(true);
     }
@@ -87,10 +94,12 @@ test("Finance shows TallyPrime's books once the Tally PC has copied them, a repo
   await expect(page.getByRole("button", { name: "Add entry" })).toBeVisible();
   await expect(page.getByRole("region", { name: "TallyPrime books" })).toHaveCount(0);
 
-  // The first run: the payroll, the ledgers, this month and last, then the history newest first, a dozen months at most.
+  // The first run: the ledgers, this month and last, then the history newest first, a dozen months at most. Payroll isn't
+  // read from Tally: payslips are calculated in the app.
   const first = await plan(request);
-  expect(first.batches.slice(0, 4)).toEqual(["payroll", "masters", `daybook|${thisMonth()}`, `daybook|${lastMonth()}`]);
-  const history = first.batches.slice(4);
+  expect(first.batches.slice(0, 3)).toEqual(["masters", `daybook|${thisMonth()}`, `daybook|${lastMonth()}`]);
+  expect(first.requests.some((r) => r.id.startsWith("vouchers|"))).toBe(false);
+  const history = first.batches.slice(3);
   expect(history.length).toBeGreaterThan(0);
   expect(history.length).toBeLessThanOrEqual(12);
   expect([...history].sort().reverse()).toEqual(history);
@@ -160,26 +169,27 @@ test("Settings shows how the TallyPrime sync is going, and asks the Tally PC for
   const bar = panel.getByRole("progressbar", { name: "History backfill" });
   await expect(bar).toHaveAttribute("aria-valuenow", (await bar.getAttribute("aria-valuemax"))!);
   const row = (label: string) => panel.getByRole("list", { name: "Data freshness" }).getByRole("listitem").filter({ hasText: label });
-  await expect(row("Groups and ledgers")).toContainText("Up to date");
+  await expect(row("Groups, ledgers and pay heads")).toContainText("Up to date");
   await expect(row("This month's vouchers")).toContainText("Up to date");
   await expect(row("Earlier months")).toContainText("Up to date");
   await expect(panel.getByRole("list", { name: "Failed reports" })).toHaveCount(0);
 
-  // TallyPrime closed on the Tally PC: the panel says so, and nothing counts as failed; the payroll just stays due.
-  const closed = await upload(request, [{ id: "payheads", ok: false, error: "Unable to connect to TallyPrime at http://localhost:9000: is it open?" }]);
+  // TallyPrime closed on the Tally PC: the panel says so, and nothing counts as failed.
+  const closed = await upload(request, [{ id: "groups", ok: false, error: "Unable to connect to TallyPrime at http://localhost:9000: is it open?" }]);
   expect(closed.ok).toBe(false);
   expect(closed.message).toMatch(/^TallyPrime wasn't answering on the Tally PC/);
-  expect((await plan(request)).batches).toContain("payroll");
+  expect(closed.reports).toEqual([expect.objectContaining({ key: "masters", ok: false, offline: true })]);
   await page.reload();
   await expect(panel.getByText("TallyPrime not answering", { exact: true })).toBeVisible();
   await expect(panel.getByRole("list", { name: "Failed reports" })).toHaveCount(0);
 
-  // Sync now: the payroll, the ledgers, this month and last are asked for at the next run, whatever their schedule.
+  // Sync now: the ledgers, this month and last are asked for at the next run, whatever their schedule.
   await panel.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByText("The Tally PC will sync at its next run (every 30 minutes)")).toBeVisible();
   await expect(panel.getByText(/^Sync asked for /)).toBeVisible();
   const asked = await plan(request);
-  expect(asked.batches).toEqual(expect.arrayContaining(["payroll", "masters", `daybook|${thisMonth()}`, `daybook|${lastMonth()}`]));
+  expect(asked.batches).toEqual(expect.arrayContaining(["masters", `daybook|${thisMonth()}`, `daybook|${lastMonth()}`]));
+  expect(asked.batches).not.toContain("payroll");
 
   // TallyPrime refuses last month: it shows as failed, and isn't asked for again until its pause is over…
   expect((await upload(request, batchOf(asked.requests, "masters").map(answer))).ok).toBe(true);

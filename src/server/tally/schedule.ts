@@ -1,11 +1,10 @@
 import { financialYear, fyMonths, fyOfIso } from "@/lib/dates";
 
 /**
- * What the sync program on the Tally PC is asked for on each run (pure: no database, so it can be tested). It runs every
- * 30 minutes; each report has its own schedule, and only what's due is asked for:
+ * What the sync program on the Tally PC is asked for on each run, for the Finance page (pure: no database, so it can be
+ * tested). It runs every 30 minutes; each report has its own schedule, and only what's due is asked for:
  *
- *   payroll   pay heads and payroll vouchers      every 30 minutes
- *   masters   groups and ledgers                  daily (and as soon as a voucher names a ledger the app doesn't know)
+ *   masters   groups, ledgers and pay heads       daily (and as soon as a voucher names a ledger the app doesn't know)
  *   current   this month's Day Book               every 30 minutes
  *   previous  last month's Day Book               daily
  *   history   earlier months, back to April of    once, as the initial backfill (newest first), then checked again
@@ -19,11 +18,10 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
-export type Stream = "payroll" | "masters" | "current" | "previous" | "history";
+export type Stream = "masters" | "current" | "previous" | "history";
 
 /** How often each kind of report is read, and the leeway for a program that runs every 30 minutes give or take. */
 export const SCHEDULE: Record<Stream, { every: number; slack: number; label: string }> = {
-  payroll: { every: 30 * MINUTE, slack: 5 * MINUTE, label: "Every 30 minutes" },
   masters: { every: DAY, slack: 30 * MINUTE, label: "Daily" },
   current: { every: 30 * MINUTE, slack: 5 * MINUTE, label: "Every 30 minutes" },
   previous: { every: DAY, slack: 30 * MINUTE, label: "Daily" },
@@ -41,7 +39,6 @@ export interface ReportState {
   requestedAt: Date | null;
 }
 
-export const PAYROLL_KEY = "payroll";
 export const MASTERS_KEY = "masters";
 export const dayBookKey = (month: string) => `daybook|${month}`;
 export const monthOfKey = (key: string) => /^daybook\|(\d{4}-\d{2})$/.exec(key)?.[1] ?? null;
@@ -72,7 +69,6 @@ export function monthsStored(months: string[], states: Map<string, ReportState>,
 }
 
 export function streamOf(key: string, today: string): Stream {
-  if (key === PAYROLL_KEY) return "payroll";
   if (key === MASTERS_KEY) return "masters";
   const month = monthOfKey(key);
   const current = today.slice(0, 7);
@@ -117,13 +113,13 @@ export const HISTORY_PER_RUN = 12;
 export const HISTORY_PER_RUN_V1 = 2;
 
 /**
- * The reports due now, in the order they're asked for: the payroll, the ledgers, this month, last month, then earlier
+ * The reports due now, in the order they're asked for: the ledgers, this month, last month, then earlier
  * months (those never read first, newest first; then the longest unchecked), at most `historyLimit` of them.
  */
 export function dueReports(states: Map<string, ReportState>, today: string, now: Date, historyLimit = HISTORY_PER_RUN): { key: string; stream: Stream }[] {
   const due = (key: string) => isDue(states.get(key), streamOf(key, today), now);
   const out: { key: string; stream: Stream }[] = [];
-  for (const key of [PAYROLL_KEY, MASTERS_KEY]) if (due(key)) out.push({ key, stream: streamOf(key, today) });
+  if (due(MASTERS_KEY)) out.push({ key: MASTERS_KEY, stream: "masters" });
   const months = bookRange(today);
   const recent = months.slice(-2).reverse();
   for (const m of recent) if (due(dayBookKey(m))) out.push({ key: dayBookKey(m), stream: streamOf(dayBookKey(m), today) });

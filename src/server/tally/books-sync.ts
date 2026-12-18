@@ -7,14 +7,14 @@ import { db, type Tx } from "../db";
 import { logger } from "../logger";
 import { TALLY_BOOKS_SETTING, tallyBooksState, type TallyBooksState } from "../services/finance-tally";
 import { classifyLedgers, parseDayBook, parseGroups, parseLedgers, type BookVoucher } from "./books";
-import { errorText, outline, parseXml, TALLY_OFFLINE, tallyError, type PayHead, type XNode } from "./parse";
+import { errorText, outline, parsePayHeads, parseXml, TALLY_OFFLINE, tallyError, type PayHead, type XNode } from "./parse";
 import type { TallyResult } from "./requests";
 import { bookRange, currentYearMonths, dayBookKey, HOUR, MASTERS_KEY, monthOfKey, monthsStored } from "./schedule";
 import { recordOutcome, reportStates, requestReports } from "./state";
 
 /**
- * TallyPrime's books for the Finance page, read report by report as the sync program uploads them: the group and
- * ledger lists ("masters": what each ledger counts as, and its balance today), and the Day Book a month at a time.
+ * TallyPrime's books for the Finance page, read report by report as the sync program uploads them: the group, ledger
+ * and pay head lists ("masters": what each ledger counts as, and its balance today), and the Day Book a month at a time.
  * Each is stored on its own, so a backfill that stops part-way keeps what it finished. A month's vouchers are
  * replaced as a whole, and only when they've changed: re-reading a month brings across edits, cancellations and
  * deletions in Tally, and reading it twice stores it once. Nothing is kept from a reply that couldn't be read in full.
@@ -64,7 +64,23 @@ const lockBooks = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashte
 
 // ── Groups and ledgers ────────────────────────────────────────────────────────
 
-export async function ingestMasters(results: TallyResult[], payHeads: Map<string, PayHead> | null): Promise<ReportOutcome> {
+/** Tally's pay head list, which tells which expense ledgers are salaries: null when it couldn't be read. */
+function payHeadsIn(results: TallyResult[]): { heads: Map<string, PayHead> | null; warning?: string } {
+  const r = results.find((x) => x.id === "payheads");
+  if (!r) return { heads: null };
+  const warning = "TallyPrime's pay head list couldn't be read, so salaries were recognised by their ledger and group names only";
+  if (!r.ok || !r.xml) return { heads: null, warning };
+  try {
+    const root = parseXml(r.xml);
+    if (tallyError(root)) return { heads: null, warning };
+    const heads = parsePayHeads(root);
+    return { heads: heads.size ? heads : null };
+  } catch {
+    return { heads: null, warning };
+  }
+}
+
+export async function ingestMasters(results: TallyResult[]): Promise<ReportOutcome> {
   const fail = async (message: string, layout?: string[]): Promise<ReportOutcome> => {
     await recordOutcome(MASTERS_KEY, { ok: false, error: message });
     return { key: MASTERS_KEY, ok: false, message, ...(layout ? { layout } : {}) };
@@ -79,9 +95,12 @@ export async function ingestMasters(results: TallyResult[], payHeads: Map<string
     if (!("root" in ledgersReply)) return ledgersReply.offline ? { key: MASTERS_KEY, ok: false, message: OFFLINE, offline: true } : fail(ledgersReply.message);
     const rows = parseLedgers(ledgersReply.root);
     if (!rows.length) return fail("TallyPrime's ledger list had no ledgers the app could read. Its layout is in the server log; nothing was changed.", outline(ledgersReply.root));
-    const ledgers = classifyLedgers(rows, groups, payHeads);
+    const headsResult = results.find((r) => r.id === "payheads");
+    if (headsResult && !headsResult.ok && TALLY_OFFLINE.test(headsResult.error ?? "")) return { key: MASTERS_KEY, ok: false, message: OFFLINE, offline: true };
+    const payHeads = payHeadsIn(results);
+    const ledgers = classifyLedgers(rows, groups, payHeads.heads);
 
-    const warnings: string[] = [];
+    const warnings: string[] = payHeads.warning ? [payHeads.warning] : [];
     if (!ledgers.some((l) => l.kind === "REVENUE")) warnings.push("No ledger is under Sales Accounts or Direct Incomes, so revenue shows as zero");
     if (!ledgers.some((l) => l.kind === "CASH")) warnings.push("No ledger is under Bank Accounts or Cash-in-Hand, so collections show as zero");
 

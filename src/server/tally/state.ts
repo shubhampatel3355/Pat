@@ -1,11 +1,10 @@
 import "server-only";
 import { db, type Tx } from "../db";
-import type { PayHead, PayHeadKind } from "./parse";
 import { retryDelay, type ReportState } from "./schedule";
 
 /**
  * Where the TallyPrime sync stands, kept in the database: each report's last attempt and success (tally_sync_reports),
- * the sync program's last contact, and Tally's pay head list. Nothing here holds amounts.
+ * and the sync program's last contact. Nothing here holds amounts.
  */
 
 export interface StoredReport extends ReportState {
@@ -88,20 +87,4 @@ export async function noteAgent(patch: Partial<TallyAgentState>): Promise<void> 
   await db.$executeRaw`
     INSERT INTO settings (key, value, updated_at) VALUES (${TALLY_AGENT_SETTING}, ${value}::jsonb, now())
     ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value, updated_at = now()`;
-}
-
-// ── Tally's pay heads ─────────────────────────────────────────────────────────
-
-/** Tally's pay head list as last read with the payroll: classing ledgers (which are salaries) uses it too. */
-export const TALLY_PAYHEADS_SETTING = "tally.payheads";
-
-export async function savePayHeads(heads: Map<string, PayHead>): Promise<void> {
-  const value = { at: new Date().toISOString(), heads: [...heads.values()].map((h) => [h.name, h.kind, h.label]) };
-  await db.setting.upsert({ where: { key: TALLY_PAYHEADS_SETTING }, create: { key: TALLY_PAYHEADS_SETTING, value }, update: { value } });
-}
-
-export async function storedPayHeads(): Promise<Map<string, PayHead> | null> {
-  const v = (await db.setting.findUnique({ where: { key: TALLY_PAYHEADS_SETTING } }))?.value as { heads?: [string, PayHeadKind | null, string][] } | undefined;
-  if (!v?.heads?.length) return null;
-  return new Map(v.heads.map(([name, kind, label]) => [name, { name, kind, label }]));
 }

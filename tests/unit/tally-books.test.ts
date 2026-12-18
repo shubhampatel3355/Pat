@@ -148,7 +148,7 @@ describe("what the Tally PC is asked for, for the books", () => {
   it("is the group and ledger lists together, and the Day Book a month at a time", async () => {
     const { monthOfDayBook, reportOfRequest, requestsFor } = await import("@/server/tally/requests");
     const masters = requestsFor("masters", "2026-12-16");
-    expect(masters.map((r) => r.id)).toEqual(["groups", "ledgers"]);
+    expect(masters.map((r) => r.id)).toEqual(["groups", "ledgers", "payheads"]);
     expect(masters.every((r) => r.batch === "masters" && reportOfRequest(r.id) === "masters")).toBe(true);
     const december = requestsFor("daybook|2026-12", "2026-12-16");
     expect(december).toHaveLength(1);

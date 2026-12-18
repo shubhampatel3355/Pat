@@ -6,7 +6,6 @@ import { requestTallySyncAction, retryTallyReportsAction } from "@/server/action
 import type { Freshness, TallyStatusDto } from "@/server/services/tally-status";
 import { StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
-import { cn } from "../ui/cn";
 import { useAction } from "../ui/toast";
 
 const when = (at: string | null) => (at ? formatDateTimeShort(new Date(at)) : "Never");
@@ -83,10 +82,9 @@ export function TallySyncPanel({ status }: { status: TallyStatusDto }) {
         </p>
       )}
 
-      <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-2">
-        <Fact label="Payroll last synced" value={when(status.payrollSyncedAt)} />
+      <dl className="m-0 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Fact label="Accounts last synced" value={when(status.accountsSyncedAt)} />
-        <Fact label="Reports" value={`${status.reports.upToDate} up to date · ${status.reports.due} due · ${status.reports.failed} failed`} className="max-sm:col-span-full" />
+        <Fact label="Reports" value={`${status.reports.upToDate} up to date · ${status.reports.due} due · ${status.reports.failed} failed`} />
       </dl>
 
       <div className="flex flex-col gap-1.5">
@@ -155,9 +153,9 @@ export function TallySyncPanel({ status }: { status: TallyStatusDto }) {
   );
 }
 
-function Fact({ label, value, className }: { label: string; value: string; className?: string }) {
+function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className={cn("flex flex-col gap-0.5 rounded-row bg-surface px-3 py-2", className)}>
+    <div className="flex flex-col gap-0.5 rounded-row bg-surface px-3 py-2">
       <dt className="text-[11px] text-muted">{label}</dt>
       <dd className="m-0 text-[13px]">{value}</dd>
     </div>

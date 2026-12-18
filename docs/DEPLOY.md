@@ -393,14 +393,13 @@ To check it works, raise a test invoice. The email should appear in the raiser's
 With `MAIL_DRIVER=graph`, every other email (invites, resets, invoices to clients) also goes out through Microsoft 365,
 from the `MAIL_FROM` mailbox, and the `SMTP_*` variables aren't needed.
 
-## Payslips and Finance from TallyPrime
+## Finance from TallyPrime
 
-If the accounts and payroll are kept in TallyPrime, the app can read them from there:
-- **Payslips** are copied from Tally's payroll instead of being calculated from CTCs. The figures match Tally pay head by
-  pay head (Basic, HRA, PF, PT, TDS and so on, named as in Tally). Approving and disbursing still happen in the app,
-  which emails the payslip PDFs and shows employees their payslips.
-- **The Finance page** shows Tally's books: revenue, expenses, profit, collections, payroll and receivables, and Tally's
-  vouchers as the recent entries. Entries are then made in Tally only; Add entry is hidden.
+If the accounts are kept in TallyPrime, the Finance page can show Tally's books: revenue, expenses, profit,
+collections, payroll and receivables, and Tally's vouchers as the recent entries. Entries are then made in Tally only;
+Add entry is hidden.
+
+Payslips aren't read from Tally: they are calculated in the app from each person's CTC, as before (Payroll page).
 
 How it works:
 - A small PowerShell program, [scripts/tally-sync.ps1](../scripts/tally-sync.ps1), runs every 30 minutes on the Windows
@@ -412,10 +411,9 @@ How it works:
 
   | Report | Read |
   | --- | --- |
-  | Payroll vouchers (last three months) and the pay head list | Every 30 minutes |
   | This month's Day Book | Every 30 minutes |
   | Last month's Day Book | Daily |
-  | Group and ledger lists (with today's balances) | Daily, and soon after a voucher names a new ledger |
+  | Group and ledger lists (with today's balances) and the pay head list | Daily, and soon after a voucher names a new ledger |
   | Earlier months, back to April of last financial year | Once to start with (newest first, up to 12 months a run), then checked weekly |
 
 - A month is replaced as a whole when what Tally sends has changed, so edits, cancellations and deletions in Tally come
@@ -424,7 +422,6 @@ How it works:
   count as a failure: everything stays due for the next run.
 - A run starts new reports for up to 25 minutes; whatever is left waits for the next run.
 - The PC only makes outgoing connections, and the program refuses anything that isn't a read from Tally.
-- Employer contributions (employer PF, admin charges, gratuity) are left out of payslips, as in Tally.
 - The Finance page switches to Tally's books once the ledgers and every month of this financial year are in (usually
   the first run). Until then it shows the app's own figures. Last year's months follow, for the year-on-year
   comparisons; a note under the figures says so until they're all in.
@@ -450,11 +447,9 @@ Sub-groups count as the group they sit under, and renamed predefined groups are 
 2. **Coolify → Environment Variables:**
    - Set `TALLY_SYNC_TOKEN` to a new random value (`openssl rand -hex 32`).
    - Only if several companies are open in Tally, set `TALLY_COMPANY` to the company's exact name.
-   - Only if salaries use voucher types other than `Payroll`, set `TALLY_PAYROLL_VOUCHER_TYPES` (comma-separated).
    - Redeploy.
 
-   From then on, payslips come from Tally and the app no longer calculates them from CTCs. The Finance page follows once
-   this year's books are in.
+   The Finance page switches to Tally's books once this year's are in.
 3. **On the Tally PC** (Windows 10 or 11; the built-in Windows PowerShell 5.1 is enough): copy `tally-sync.ps1` into a
    folder of its own, e.g. `C:\PatMichaelsOS`. Signed in as the Windows user who keeps TallyPrime open, open PowerShell
    there and run:
@@ -486,22 +481,15 @@ Sub-groups count as the group they sit under, and renamed predefined groups are 
 4. **In the app, Settings → Integrations:** the **TallyPrime sync** panel shows how the sync is going:
    - whether the Tally PC is in touch (**Connected**, **TallyPrime not answering**, or **No contact** for over an hour,
      when the PC is off or its Windows user isn't signed in), with the PC's name and the program's version;
-   - when the payroll and the accounts were last synced, and how fresh each kind of report is;
+   - when the accounts were last synced, and how fresh each kind of report is;
    - how far the history has been copied (months done of the total), and reports up to date, due and failed;
    - each failed report with its error, and the last error.
 
-   **Sync now** has the payroll, the ledgers, this month and last month read at the PC's next run. **Retry failed** has
+   **Sync now** has the ledgers, this month and last month read at the PC's next run. **Retry failed** has
    the failed reports read again at the next run, without waiting out their pause. The app can't reach the PC (nothing
    on it listens), so both take effect within 30 minutes.
 5. **In the app, Finance page:** once this year's books are in, the page says "From TallyPrime · synced …" and shows
    Tally's figures. Any notes from the sync are listed under it, for example a ledger the app couldn't class.
-6. **In the app, Payroll page:**
-   - The **TallyPrime payroll** panel shows the last sync.
-   - Employees whose name in Tally matches someone on payroll are linked automatically. Link anyone else from the
-     list; until they're linked, their payslip isn't made.
-   - The next month's run can be started once Tally has that month's payroll.
-   - While a run is in review, each sync brings across any change made in Tally. Holds and notes are kept.
-   - **Refresh from TallyPrime** does the same at once.
 
 If something's wrong, the panels say what (and `tally-sync.log` on the PC has the detail):
 - "TallyPrime wasn't answering": Tally is closed, the company isn't loaded, or step 1 isn't set.
@@ -509,7 +497,6 @@ If something's wrong, the panels say what (and `tally-sync.log` on the PC has th
   `-Status` on the PC.
 - "took longer than … seconds": TallyPrime was busy with a large month. It is asked for again later; if it keeps
   happening, run the sync outside office hours once (without options) to finish the history.
-- "refused the Payroll vouchers": the voucher type name differs (see `TALLY_PAYROLL_VOUCHER_TYPES`).
 - "No ledger is under Sales Accounts or Direct Incomes": income is booked under a group the app doesn't recognise as
   revenue. Move those ledgers under Sales Accounts or Direct Incomes in Tally (or a group beneath them).
 - A layout the app can't read: the server log lists the reply's layout (tag names only, no amounts), so the reader can

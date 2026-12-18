@@ -5,19 +5,17 @@ import type { Prisma } from "@/generated/prisma/client";
 import { ok } from "@/lib/action-result";
 import { addDaysIso, isoDateIST, isoToDate } from "@/lib/dates";
 import { formatINR, toPaise } from "@/lib/money";
-import { z } from "zod";
-import { computePayslip, longMonthLabel, monthEnd, payslipFromTally } from "@/lib/payroll";
+import { computePayslip, longMonthLabel, monthEnd } from "@/lib/payroll";
 import { payslipEditSchema, runIdSchema, startRunSchema } from "@/lib/schemas/payroll";
 import { writeAudit } from "../audit";
 import { companyProfile } from "../company";
 import { db } from "../db";
 import { documentEmail } from "../email/templates";
-import { env, payrollFromTally } from "../env";
+import { env } from "../env";
 import { has } from "../policy";
 import { enqueue, QUEUES } from "../queue";
 import { notify } from "../services/notify";
 import { componentsOf, generatePayslips, nextRunPeriod } from "../services/payroll";
-import { refreshOpenRun } from "../tally/sync";
 import { defineAction, UserError } from "./define";
 
 const canRun = (user: Parameters<typeof has>[0]) => has(user, "payroll.run");
@@ -36,13 +34,7 @@ export const startPayrollRunAction = defineAction({
     const run = await db.$transaction(async (tx) => {
       const created = await tx.payrollRun.create({ data: { period: input.period, payDate: isoToDate(input.payDate), createdById: user.id } });
       const count = await generatePayslips(tx, created.id, input.period);
-      if (!count) {
-        throw new UserError(
-          payrollFromTally()
-            ? `Nobody in TallyPrime's ${label} payroll is linked to the app yet — link them under TallyPrime on this page`
-            : "Nobody is on payroll yet — set CTCs in Teams first",
-        );
-      }
+      if (!count) throw new UserError("Nobody is on payroll yet — set CTCs in Teams first");
       await writeAudit(tx, { actor: user, module: "Payroll", action: "create", text: `${user.name} opened the ${label} payroll run (${count} employees)`, entityType: "PayrollRun", entityId: created.id, after: input, meta, visibility: "PRIVATE" });
       return created;
     });
@@ -66,8 +58,7 @@ export const updatePayslipAction = defineAction({
     if (!slip) throw new UserError("That payslip no longer exists");
     const run = await reviewRun(slip.runId);
     const before = componentsOf(slip.components);
-    // TallyPrime's figures can only be changed in Tally; here a payslip can be held or given a note.
-    const next = before.source === "tally" ? payslipFromTally(run.period, before.lines ?? [], { note: input.note }) : computePayslip({
+    const next = computePayslip({
       period: run.period,
       ctcAnnualPaise: toPaise(slip.user.ctcAnnualPaise),
       daysPaid: before.daysPaid,
@@ -109,12 +100,11 @@ export const recalculateRunAction = defineAction({
     const run = await reviewRun(input.id);
     const count = await db.$transaction(async (tx) => {
       const n = await generatePayslips(tx, run.id, run.period);
-      const source = payrollFromTally() ? "TallyPrime" : "current CTCs";
-      await writeAudit(tx, { actor: user, module: "Payroll", action: "update", text: `${user.name} refreshed the ${longMonthLabel(run.period)} payroll from ${source}`, entityType: "PayrollRun", entityId: run.id, meta, visibility: "PRIVATE" });
+      await writeAudit(tx, { actor: user, module: "Payroll", action: "update", text: `${user.name} recalculated the ${longMonthLabel(run.period)} payroll from current CTCs`, entityType: "PayrollRun", entityId: run.id, meta, visibility: "PRIVATE" });
       return n;
     });
     refresh();
-    return ok(payrollFromTally() ? `${count} payslips refreshed from TallyPrime` : `Recalculated ${count} payslips from current CTCs`);
+    return ok(`Recalculated ${count} payslips from current CTCs`);
   },
 });
 
@@ -200,35 +190,5 @@ export const disbursePayrollAction = defineAction({
     });
     refresh();
     return ok(`${formatINR(net)} disbursed to ${run.payslips.length} employees · payslips emailed`);
-  },
-});
-
-/** Says who an employee in TallyPrime's payroll is in the app (or, with no userId, that they aren't anyone yet). */
-export const linkTallyEmployeeAction = defineAction({
-  schema: z.object({ id: z.uuid(), userId: z.uuid().nullable() }),
-  authorize: canRun,
-  handler: async ({ user, input, meta }) => {
-    const employee = await db.tallyEmployee.findUnique({ where: { id: input.id }, include: { user: { select: { name: true } } } });
-    if (!employee) throw new UserError("That TallyPrime employee is no longer listed");
-    const person = input.userId ? await db.user.findFirst({ where: { id: input.userId, active: true, deletedAt: null, role: { not: "OWNER" } }, include: { tallyEmployee: { select: { name: true } } } }) : null;
-    if (input.userId && !person) throw new UserError("Pick someone who is on payroll");
-    if (person?.tallyEmployee && person.tallyEmployee.name !== employee.name) throw new UserError(`${person.name} is already linked to “${person.tallyEmployee.name}” in TallyPrime`);
-    const refreshed = await db.$transaction(async (tx) => {
-      await tx.tallyEmployee.update({ where: { id: employee.id }, data: { userId: person?.id ?? null, linkedManually: true } });
-      await writeAudit(tx, {
-        actor: user,
-        module: "Payroll",
-        action: "update",
-        text: person ? `${user.name} linked TallyPrime's “${employee.name}” to ${person.name}` : `${user.name} unlinked TallyPrime's “${employee.name}”${employee.user ? ` from ${employee.user.name}` : ""}`,
-        entityType: "TallyEmployee",
-        entityId: employee.id,
-        meta,
-        visibility: "PRIVATE",
-      });
-      return payrollFromTally() ? refreshOpenRun(tx, null, user) : null;
-    });
-    refresh();
-    const tail = refreshed ? ` · ${longMonthLabel(refreshed)} payslips updated` : "";
-    return ok(person ? `“${employee.name}” is ${person.name}${tail}` : `“${employee.name}” unlinked${tail}`);
   },
 });

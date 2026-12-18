@@ -155,12 +155,12 @@ export function integrationCards(): IntegrationCard[] {
     {
       mono: "TA",
       name: "Tally Prime",
-      kind: "Payroll and accounts",
-      description: "Payslips, and the books behind the Finance page, copied from TallyPrime by a sync program on the Tally PC.",
+      kind: "Accounts",
+      description: "The books behind the Finance page, copied from TallyPrime by a sync program on the Tally PC.",
       status: e.TALLY_SYNC_TOKEN ? "Connected" : "Off",
       detail: e.TALLY_SYNC_TOKEN
-        ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}${e.TALLY_PAYROLL_VOUCHER_TYPES} vouchers · sync status above`
-        : "Set TALLY_SYNC_TOKEN to take payslips and the books from TallyPrime",
+        ? `${e.TALLY_COMPANY ? `${e.TALLY_COMPANY} · ` : ""}Sync status above`
+        : "Set TALLY_SYNC_TOKEN to take the books from TallyPrime",
     },
   ];
   if (e.FEATURES.has("integrations-preview")) {

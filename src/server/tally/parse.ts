@@ -1,12 +1,9 @@
 import { XMLParser } from "fast-xml-parser";
-import type { PayslipLine } from "@/lib/payroll";
 
 /**
- * Reading TallyPrime's XML replies (pure: no database, so it can be tested with sample replies).
- *
- * Payroll vouchers are read wherever their figures sit: under each employee (EMPLOYEENAME → PAYHEADNAME + AMOUNT), or,
- * failing that, under each pay head ledger split by employee cost centre (LEDGERNAME → NAME + AMOUNT). Tally writes
- * debits as negative amounts with ISDEEMEDPOSITIVE "Yes": an earning is a debit, a deduction a credit.
+ * Reading TallyPrime's XML replies (pure: no database, so it can be tested with sample replies): the helpers the
+ * books for the Finance page are read with (server/tally/books.ts), Tally's own errors, and its pay head list, which
+ * tells which expense ledgers are salaries.
  */
 
 export interface XNode {
@@ -126,12 +123,10 @@ export function amountPaise(text: string): number {
   return Math.round(Number(m[0].replace(/,/g, "")) * 100);
 }
 
-const yes = (t: string) => /^yes$/i.test(t.trim());
-
 /** How the sync program reports that TallyPrime wasn't there to ask. */
 export const TALLY_OFFLINE = /unable to connect|actively refused|no connection could be made|connection refused|timed out|ECONNREFUSED/i;
 
-// ── Pay heads ─────────────────────────────────────────────────────────────────
+// ── Pay heads (which expense ledgers are salaries, for the Finance page) ──────
 
 export type PayHeadKind = "earning" | "deduction" | "employer";
 
@@ -162,132 +157,4 @@ export function parsePayHeads(root: XNode): Map<string, PayHead> {
     heads.set(name, { name, kind: kindOfPayHeadType(type), label: childText(ledger, "PAYSLIPNAME") || name });
   }
   return heads;
-}
-
-// ── Payroll vouchers ──────────────────────────────────────────────────────────
-
-export interface VoucherLine {
-  employee: string;
-  payHead: string;
-  /** Paise as Tally has it: negative for a debit. */
-  amount: number;
-  debit: boolean;
-}
-
-export interface Voucher {
-  date: string;
-  ref: string;
-  lines: VoucherLine[];
-}
-
-function lineOf(holder: XNode, employee: string, payHead: string): VoucherLine | null {
-  const amountText = childText(holder, "AMOUNT");
-  if (!employee || !payHead || !amountText) return null;
-  const amount = amountPaise(amountText);
-  const deemed = childText(holder, "ISDEEMEDPOSITIVE");
-  return { employee, payHead, amount, debit: deemed ? yes(deemed) : amount < 0 };
-}
-
-/** Live payroll vouchers in a reply (cancelled, optional and deleted ones are left out). */
-export function parseVouchers(root: XNode): { vouchers: Voucher[]; skipped: number } {
-  const vouchers: Voucher[] = [];
-  let skipped = 0;
-  for (const v of descendants(root, (n) => n.tag === "VOUCHER")) {
-    if (yes(childText(v, "ISCANCELLED")) || yes(childText(v, "ISOPTIONAL")) || yes(childText(v, "ISDELETED"))) {
-      skipped++;
-      continue;
-    }
-    const d = /^(\d{4})(\d{2})(\d{2})$/.exec(childText(v, "DATE"));
-    if (!d) {
-      skipped++;
-      continue;
-    }
-    const type = childText(v, "VOUCHERTYPENAME") || v.attrs.VCHTYPE || "Voucher";
-    const number = childText(v, "VOUCHERNUMBER");
-    const lines: VoucherLine[] = [];
-    // Employee-wise layout: each employee's entry lists their pay heads.
-    for (const emp of descendants(v, (n) => n.children.some((c) => c.tag === "EMPLOYEENAME"))) {
-      const name = childText(emp, "EMPLOYEENAME");
-      for (const ph of descendants(emp, (n) => n.children.some((c) => c.tag === "PAYHEADNAME"))) {
-        const line = lineOf(ph, name, childText(ph, "PAYHEADNAME"));
-        if (line) lines.push(line);
-      }
-    }
-    // Ledger-wise layout: each pay head ledger is split across employees as cost centres.
-    if (!lines.length) {
-      for (const entry of descendants(v, (n) => n.children.some((c) => c.tag === "LEDGERNAME"))) {
-        const payHead = childText(entry, "LEDGERNAME");
-        for (const cc of descendants(entry, (n) => n.tag === "COSTCENTREALLOCATIONS.LIST")) {
-          const line = lineOf(cc, childText(cc, "NAME"), payHead);
-          if (line) lines.push(line);
-        }
-      }
-    }
-    vouchers.push({ date: `${d[1]}-${d[2]}-${d[3]}`, ref: number ? `${type} ${number}` : type, lines });
-  }
-  return { vouchers, skipped };
-}
-
-// ── Payslips ──────────────────────────────────────────────────────────────────
-
-export interface TallyPayslipDraft {
-  period: string;
-  employee: string;
-  lines: PayslipLine[];
-  gross: number;
-  deductions: number;
-  net: number;
-  vouchers: string[];
-}
-
-/** Names that are employer costs rather than the employee's pay, for when Tally's pay head list isn't available. */
-const EMPLOYER_NAME = /employer|admin(istrative)? charge|\bedli\b|\beps\b|pension fund|gratuity/i;
-
-/**
- * Each employee's payslip for each month, from the month's payroll vouchers: Tally's pay heads (named as on Tally's
- * own payslips) added up across the month's vouchers; employer contributions left out.
- */
-export function buildPayslips(vouchers: Voucher[], payHeads: Map<string, PayHead> | null): { payslips: TallyPayslipDraft[]; warnings: string[] } {
-  const warnings = new Set<string>();
-  const slips = new Map<string, { period: string; employee: string; lines: Map<string, PayslipLine>; vouchers: Set<string> }>();
-  for (const v of vouchers) {
-    const period = v.date.slice(0, 7);
-    for (const l of v.lines) {
-      const head = payHeads?.get(l.payHead);
-      let kind = head?.kind ?? null;
-      if (!kind) {
-        if (payHeads) warnings.add(`“${l.payHead}” has no pay head type in Tally; counted as ${EMPLOYER_NAME.test(l.payHead) ? "an employer cost" : l.debit ? "an earning" : "a deduction"} from how it's posted`);
-        kind = EMPLOYER_NAME.test(l.payHead) ? "employer" : l.debit ? "earning" : "deduction";
-      }
-      if (kind === "employer") continue;
-      // An earning is normally a debit and a deduction a credit; the opposite (a reversal) reduces it.
-      const value = Math.abs(l.amount) * ((kind === "earning") === l.debit ? 1 : -1);
-      const key = `${period}\u0000${l.employee}`;
-      const slip = slips.get(key) ?? { period, employee: l.employee, lines: new Map(), vouchers: new Set() };
-      slips.set(key, slip);
-      slip.vouchers.add(v.ref);
-      const label = head?.label || l.payHead;
-      const lineKey = `${kind}:${label}`;
-      const prev = slip.lines.get(lineKey);
-      slip.lines.set(lineKey, { name: label, kind, amount: (prev?.amount ?? 0) + value });
-    }
-  }
-  const payslips = [...slips.values()].map((s) => {
-    const lines = [...s.lines.values()].filter((l) => l.amount !== 0);
-    const gross = lines.filter((l) => l.kind === "earning").reduce((a, l) => a + l.amount, 0);
-    const deductions = lines.filter((l) => l.kind === "deduction").reduce((a, l) => a + l.amount, 0);
-    if (gross - deductions < 0) warnings.add(`${s.employee}'s ${s.period} pay comes to less than zero in Tally`);
-    return { period: s.period, employee: s.employee, lines, gross, deductions, net: gross - deductions, vouchers: [...s.vouchers] };
-  });
-  return { payslips: payslips.filter((p) => p.lines.length), warnings: [...warnings] };
-}
-
-/** "Neha  Sharma", "Ms. Neha Sharma" and "neha sharma" are the same person. */
-export function normaliseName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w && !["mr", "mrs", "ms", "miss", "dr", "shri", "smt"].includes(w))
-    .join(" ");
 }

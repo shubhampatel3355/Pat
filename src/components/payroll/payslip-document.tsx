@@ -1,7 +1,7 @@
 import type { CompanyProfile } from "@/lib/company";
 import { formatDate } from "@/lib/dates";
 import { amountInWords, formatINR } from "@/lib/money";
-import { payslipLines, shortMonthLabel, type PayslipComponents, type PayslipTotals, type StatementType } from "@/lib/payroll";
+import { shortMonthLabel, type PayslipComponents, type PayslipTotals, type StatementType } from "@/lib/payroll";
 import { BrandedDocument, DOC_LABEL } from "../docs/branded-document";
 
 interface PayslipView {
@@ -47,17 +47,25 @@ export function PayslipDocument({ view, company }: { view: PayslipView; company:
   const last = view.months[view.months.length - 1] ?? "";
   const span = first === last ? shortMonthLabel(first) : `${shortMonthLabel(first)} – ${shortMonthLabel(last)}`;
   const covered = monthly ? view.periodLabel : `${view.months.length} month${view.months.length === 1 ? "" : "s"} paid · ${span}`;
-  // TallyPrime payslips list Tally's own pay heads; calculated ones the app's standard components.
-  const lines = payslipLines(c);
-  const earnings: [string, number][] = lines.filter((l) => l.kind === "earning").map((l) => [l.name, l.amount]);
-  const deductions: [string, number][] = lines.filter((l) => l.kind === "deduction").map((l) => [l.name, l.amount]);
+  const earnings: [string, number][] = [
+    ["Basic", c.basic],
+    ["House rent allowance", c.hra],
+    ["Special allowance", c.special],
+    ...(c.commission ? ([["Commission", c.commission]] as [string, number][]) : []),
+    ...(c.incentive ? ([["Incentive", c.incentive]] as [string, number][]) : []),
+  ];
+  const deductions: [string, number][] = [
+    ["Provident fund (12% of basic)", c.pf],
+    ["Professional tax", c.pt],
+    ["Income tax (TDS)", c.tds],
+    ...(c.other ? ([["Other deductions", c.other]] as [string, number][]) : []),
+  ];
   const facts: [string, string][] = [
     ["Employee", view.employee.name],
     ["Designation", view.employee.title],
     ["Date of joining", view.employee.dateOfJoining ? formatDate(view.employee.dateOfJoining) : "—"],
     [monthly ? "Pay period" : "Period", covered],
-    // Tally's payroll vouchers don't carry attendance, so its payslips leave days out.
-    ...(c.source === "tally" ? [] : ([["Days paid", `${c.daysPaid} of ${c.daysInMonth}`]] as [string, string][])),
+    ["Days paid", `${c.daysPaid} of ${c.daysInMonth}`],
     [monthly ? "Paid on" : "Last paid on", view.payDate ? formatDate(view.payDate) : "—"],
   ];
   return (
