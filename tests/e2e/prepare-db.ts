@@ -50,6 +50,9 @@ async function main() {
         1999990000 - COALESCE((SELECT SUM(x.size_bytes) FROM files x WHERE x.uploaded_by_id = u.id AND x.deleted_at IS NULL), 0)::int,
         'application/zip', repeat('0', 64), u.id, u.id, 'SKIPPED', now(), now()
       FROM folders f, users u WHERE f.key = 'EMPLOYEE_DOCUMENTS' AND u.email = ${E2E.storageFull.email}`;
+    // Achievements: nobody has cleared theirs, and the deals achievements-clear.spec.ts records are gone.
+    await prisma.$executeRaw`UPDATE users SET achievements_cleared_at = NULL`;
+    await prisma.$executeRaw`DELETE FROM achievements WHERE meta = 'E2E test deal'`;
     // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;

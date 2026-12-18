@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { formatCompactINR } from "@/lib/money";
 import type { IconName } from "@/lib/icons";
-import { markAchievementsSeenAction } from "@/server/actions/todo";
+import { clearAchievementsAction, markAchievementsSeenAction } from "@/server/actions/todo";
 import { Icon } from "../ui/icon";
 import { Presence } from "../ui/motion";
+import { useAction } from "../ui/toast";
 import { DarkOverlay } from "./dark-overlay";
 
 export interface AchievementRow {
@@ -26,8 +27,28 @@ const PIECES = Array.from({ length: 26 }, (_, i) => ({
   anim: `pmaC${i % 3} ${1.5 + (i % 5) * 0.15}s cubic-bezier(.22,1,.36,1) ${(i % 7) * 0.05}s forwards`,
 }));
 
-/** Celebration pop-up (prototype "achievements" modal) with a confetti burst. */
-export function AchievementsModal({ headline, sub, rows, onClose }: { headline: string; sub: string; rows: AchievementRow[]; onClose: () => void }) {
+/**
+ * Celebration pop-up (prototype "achievements" modal) with a confetti burst. `onClearAll`, when there are achievements
+ * to clear, adds "Clear all" beside "Keep going".
+ */
+export function AchievementsModal({
+  headline,
+  sub,
+  rows,
+  onClose,
+  onClearAll,
+  clearing = false,
+  empty,
+}: {
+  headline: string;
+  sub: string;
+  rows: AchievementRow[];
+  onClose: () => void;
+  onClearAll?: () => void;
+  clearing?: boolean;
+  /** Said when there's nothing in the list. */
+  empty?: string;
+}) {
   const [confetti, setConfetti] = useState(false);
   useEffect(() => {
     const on = setTimeout(() => setConfetti(true), 350);
@@ -55,6 +76,7 @@ export function AchievementsModal({ headline, sub, rows, onClose }: { headline: 
           <span className="text-[26px] font-light leading-8 tracking-[-.01em] [text-wrap:balance]">{headline}</span>
           <span className="text-[13px] opacity-88">{sub}</span>
         </div>
+        {!rows.length && empty && <p className="m-0 rounded-row bg-white/10 px-3 py-3 text-center text-[13px] opacity-90">{empty}</p>}
         <ul className="m-0 flex w-full list-none flex-col gap-1.5 p-0">
           {rows.map((a, i) => {
             const delay = `${i * 90 + 300}ms`;
@@ -72,9 +94,22 @@ export function AchievementsModal({ headline, sub, rows, onClose }: { headline: 
             );
           })}
         </ul>
-        <button type="button" onClick={onClose} className="h-11 w-full rounded-pill border-0 bg-white text-sm font-medium text-navy-950 hover:bg-[#DCE7F7] active:scale-[.97]">
-          Keep going
-        </button>
+        <div className="flex w-full gap-2">
+          {onClearAll && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              disabled={clearing}
+              aria-label="Clear all achievements"
+              className="h-11 flex-1 rounded-pill border-0 bg-white/16 text-sm font-medium text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,.22)] hover:bg-white/24 active:scale-[.97] disabled:opacity-60"
+            >
+              {clearing ? "Clearing…" : "Clear all"}
+            </button>
+          )}
+          <button type="button" onClick={onClose} className="h-11 flex-1 rounded-pill border-0 bg-white text-sm font-medium text-navy-950 hover:bg-[#DCE7F7] active:scale-[.97]">
+            Keep going
+          </button>
+        </div>
         {confetti && (
           <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
             {PIECES.map((p, i) => (
@@ -87,9 +122,24 @@ export function AchievementsModal({ headline, sub, rows, onClose }: { headline: 
   );
 }
 
-/** Hero button: "Achievements · N this month · tap to view". */
-export function AchievementsButton({ rows, headline, sub }: { rows: AchievementRow[]; headline: string; sub: string }) {
+/** An achievement on the dashboard: with when it was recorded, as "Clear all" clears up to the newest shown. */
+export type DatedAchievementRow = AchievementRow & { at: string };
+
+const newest = (rows: { at: string }[]) => rows.reduce((a, r) => (r.at > a ? r.at : a), rows[0]!.at);
+
+/**
+ * Hero button: "Achievements · N this month · tap to view". The list is this month's achievements, after the target's
+ * progress (`target`, which is live, not a notification). "Clear all" takes the achievements out of it for good — for
+ * this person only; new ones appear again.
+ */
+export function AchievementsButton({ target, achievements, sub }: { target: AchievementRow | null; achievements: DatedAchievementRow[]; sub: string }) {
   const [open, setOpen] = useState(false);
+  // Cleared here: gone at once, before the page's own data follows.
+  const [clearedUntil, setClearedUntil] = useState<string | null>(null);
+  const shown = clearedUntil ? achievements.filter((a) => a.at > clearedUntil) : achievements;
+  const clear = useAction(clearAchievementsAction, { onSuccess: () => setOpen(false) });
+  const n = shown.length;
+  const headline = n ? `${n} achievement${n === 1 ? "" : "s"} this month` : "No new achievements";
   return (
     <>
       <button
@@ -106,13 +156,32 @@ export function AchievementsButton({ rows, headline, sub }: { rows: AchievementR
         </span>
         <span className="flex flex-1 flex-col">
           <span className="text-[13px] font-medium">Achievements</span>
-          <span className="text-[11px] opacity-88">{rows.length} this month · tap to view</span>
+          <span className="text-[11px] opacity-88">{n ? `${n} this month · tap to view` : "Nothing new · tap to view"}</span>
         </span>
         <span className="text-sm" aria-hidden="true">
           ↗
         </span>
       </button>
-      <Presence value={open}>{() => <AchievementsModal headline={headline} sub={sub} rows={rows} onClose={() => setOpen(false)} />}</Presence>
+      <Presence value={open}>
+        {() => (
+          <AchievementsModal
+            headline={headline}
+            sub={sub}
+            rows={[...(target ? [target] : []), ...shown]}
+            empty="Nothing new yet. New achievements appear here."
+            onClose={() => setOpen(false)}
+            clearing={clear.pending}
+            onClearAll={
+              n
+                ? () => {
+                    const until = newest(shown);
+                    void clear.run({ until }).then((r) => r.ok && setClearedUntil(until));
+                  }
+                : undefined
+            }
+          />
+        )}
+      </Presence>
     </>
   );
 }

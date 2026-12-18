@@ -85,3 +85,21 @@ export const markAchievementsSeenAction = defineAction({
     return ok();
   },
 });
+
+/**
+ * "Clear all" in the achievements pop-up: the achievements shown, up to the newest of them (`until`), no longer show for
+ * this person, in the pop-ups or on the dashboard. One recorded while the pop-up was open still shows. The achievement
+ * records, and the targets they count towards, are untouched.
+ */
+export const clearAchievementsAction = defineAction({
+  schema: z.object({ until: z.iso.datetime({ offset: true }) }),
+  authorize: () => true, // only stamps the caller's own row
+  handler: async ({ user, input }) => {
+    const until = new Date(Math.min(Date.parse(input.until), Date.now()));
+    const me = await db.user.findUnique({ where: { id: user.id }, select: { achievementsClearedAt: true, achievementsSeenAt: true } });
+    const later = (a: Date | null | undefined) => (a && a > until ? a : until);
+    await db.user.update({ where: { id: user.id }, data: { achievementsClearedAt: later(me?.achievementsClearedAt), achievementsSeenAt: later(me?.achievementsSeenAt) } });
+    refresh();
+    return ok("Achievements cleared");
+  },
+});

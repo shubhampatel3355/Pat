@@ -12,7 +12,7 @@ import { Icon } from "../ui/icon";
 import { FreshValue, RevealWords } from "../ui/motion";
 import { useDownload } from "../ui/use-download";
 import { StagePill } from "../wip/stage-pill";
-import { AchievementsButton, achievementValue, type AchievementRow } from "./achievements";
+import { AchievementsButton, achievementValue, type AchievementRow, type DatedAchievementRow } from "./achievements";
 import { TeamActivityButton } from "./team-activity";
 import { TodoCard } from "./todo-card";
 
@@ -294,10 +294,9 @@ function MyInvoicesCard({ invoices }: { invoices: NonNullable<EmployeeCards["inv
 export function DashboardScreen({ data, greeting, dateLabel }: { data: DashboardData; greeting: string; dateLabel: string }) {
   const partnerView = data.mode === "partner";
   const pct = data.target.amountPaise ? Math.round(Math.min(1, data.target.achievedPaise / data.target.amountPaise) * 100) : null;
-  const rows: AchievementRow[] = [
-    ...(pct !== null ? [{ id: "target", icon: "target" as const, title: `Reached ${pct}% of ${data.target.scope}`, meta: `${formatCompactINR(data.target.achievedPaise)} of ${formatCompactINR(data.target.amountPaise!)}`, value: `${pct}%` }] : []),
-    ...data.achievements.map((a) => ({ id: a.id, icon: (a.kind === "DEAL_CLOSED" ? "trophy" : "spark") as AchievementRow["icon"], title: a.title, meta: a.meta, value: achievementValue(a.valuePaise) })),
-  ];
+  const targetRow: AchievementRow | null =
+    pct !== null ? { id: "target", icon: "target", title: `Reached ${pct}% of ${data.target.scope}`, meta: `${formatCompactINR(data.target.achievedPaise)} of ${formatCompactINR(data.target.amountPaise!)}`, value: `${pct}%` } : null;
+  const achievements: DatedAchievementRow[] = data.achievements.map((a) => ({ id: a.id, at: a.at, icon: a.kind === "DEAL_CLOSED" ? "trophy" : "spark", title: a.title, meta: a.meta, value: achievementValue(a.valuePaise) }));
 
   return (
     <div className="grid animate-page-in grid-cols-[minmax(0,1fr)] items-stretch gap-6 pr-[clamp(0px,3vw,48px)]">
@@ -320,7 +319,7 @@ export function DashboardScreen({ data, greeting, dateLabel }: { data: Dashboard
             <div className="flex flex-wrap gap-2">
               {/* The Employee View has achievements only; team activity is for owners and admins. */}
               {!data.employee && <TeamActivityButton />}
-              <AchievementsButton rows={rows} headline={`${rows.length} achievement${rows.length === 1 ? "" : "s"} this month`} sub={pct === null ? "Keep the momentum going" : `${pct}% of ${data.target.scope} reached`} />
+              <AchievementsButton target={targetRow} achievements={achievements} sub={pct === null ? "Keep the momentum going" : `${pct}% of ${data.target.scope} reached`} />
             </div>
           </div>
           <TargetCard {...data.target} />

@@ -11,10 +11,11 @@ const ACHIEVEMENT_WINDOW_DAYS = 30;
 
 /** Notifications, team activity, fresh achievements and the person's storage for the shell (also served by /api/live). */
 export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
-  const me = await db.user.findUnique({ where: { id: user.id }, select: { achievementsSeenAt: true, createdAt: true } });
+  const me = await db.user.findUnique({ where: { id: user.id }, select: { achievementsSeenAt: true, achievementsClearedAt: true, createdAt: true } });
   const windowStart = new Date(Date.now() - ACHIEVEMENT_WINDOW_DAYS * 86_400_000);
   const seenAt = me?.achievementsSeenAt ?? me?.createdAt ?? windowStart;
-  const since = seenAt > windowStart ? seenAt : windowStart;
+  // Pop up only what's newer than what they've seen, and than what they cleared.
+  const since = [seenAt, me?.achievementsClearedAt ?? windowStart].reduce((a, d) => (d > a ? d : a), windowStart);
 
   const [notifications, unread, feed, achievements, storage] = await Promise.all([
     db.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 20 }),

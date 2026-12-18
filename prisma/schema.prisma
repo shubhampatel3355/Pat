@@ -20,27 +20,29 @@ enum Role {
 }
 
 model User {
-  id                 String    @id @default(uuid(7)) @db.Uuid
-  email              String    @unique
-  name               String
-  phone              String?
-  role               Role      @default(EMPLOYEE)
-  title              String?
-  partnerId          String?   @map("partner_id") @db.Uuid
-  dateOfJoining      DateTime? @map("date_of_joining") @db.Date
-  ctcAnnualPaise     BigInt?   @map("ctc_annual_paise")
-  active             Boolean   @default(true)
-  passwordHash       String?   @map("password_hash")
-  mustChangePassword Boolean   @default(false) @map("must_change_password")
-  sessionVersion     Int       @default(0) @map("session_version")
-  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(3)
-  achievementsSeenAt DateTime? @map("achievements_seen_at") @db.Timestamptz(3)
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  email                 String    @unique
+  name                  String
+  phone                 String?
+  role                  Role      @default(EMPLOYEE)
+  title                 String?
+  partnerId             String?   @map("partner_id") @db.Uuid
+  dateOfJoining         DateTime? @map("date_of_joining") @db.Date
+  ctcAnnualPaise        BigInt?   @map("ctc_annual_paise")
+  active                Boolean   @default(true)
+  passwordHash          String?   @map("password_hash")
+  mustChangePassword    Boolean   @default(false) @map("must_change_password")
+  sessionVersion        Int       @default(0) @map("session_version")
+  lastLoginAt           DateTime? @map("last_login_at") @db.Timestamptz(3)
+  achievementsSeenAt    DateTime? @map("achievements_seen_at") @db.Timestamptz(3)
+  /// "Clear all" in the achievements pop-up: achievements up to this moment no longer show for them (the records stay).
+  achievementsClearedAt DateTime? @map("achievements_cleared_at") @db.Timestamptz(3)
   /// Leave Management: some leave types are for one gender only (Menstrual Leave), and reports group by department.
-  gender             Gender?
-  department         String?
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(3)
+  gender                Gender?
+  department            String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt             DateTime? @map("deleted_at") @db.Timestamptz(3)
 
   partner User?  @relation("PartnerTeam", fields: [partnerId], references: [id], onDelete: SetNull)
   team    User[] @relation("PartnerTeam")

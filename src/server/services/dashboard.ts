@@ -29,6 +29,8 @@ export interface TodoDto {
 
 export interface AchievementDto {
   id: string;
+  /** When it was recorded (ISO): "Clear all" clears up to the newest shown. */
+  at: string;
   kind: "DEAL_CLOSED" | "TARGET_REACHED" | "MILESTONE";
   title: string;
   meta: string;
@@ -98,13 +100,14 @@ async function todosOf(userId: string): Promise<TodoDto[]> {
   return rows.map((t) => ({ id: t.id, text: t.text, dueDate: t.dueDate ? dateToIso(t.dueDate) : null, dueTime: t.dueTime, important: t.important, remind: t.remind, note: t.note ?? "", done: t.done }));
 }
 
-async function achievementsSince(fromIso: string, userIds: string[] | null): Promise<AchievementDto[]> {
+/** Achievements since `fromIso`, leaving out those the viewer cleared ("Clear all" in the pop-up, up to `clearedAt`). */
+async function achievementsSince(fromIso: string, userIds: string[] | null, clearedAt: Date | null): Promise<AchievementDto[]> {
   const rows = await db.achievement.findMany({
-    where: { createdAt: { gte: istToInstant(fromIso) }, ...(userIds ? { userId: { in: userIds } } : {}) },
+    where: { createdAt: { gte: istToInstant(fromIso), ...(clearedAt ? { gt: clearedAt } : {}) }, ...(userIds ? { userId: { in: userIds } } : {}) },
     orderBy: { createdAt: "desc" },
     take: 8,
   });
-  return rows.map((a) => ({ id: a.id, kind: a.kind, title: a.title, meta: a.meta ?? "", valuePaise: a.valuePaise === null ? null : toPaise(a.valuePaise) }));
+  return rows.map((a) => ({ id: a.id, at: a.createdAt.toISOString(), kind: a.kind, title: a.title, meta: a.meta ?? "", valuePaise: a.valuePaise === null ? null : toPaise(a.valuePaise) }));
 }
 
 /** Year-to-date, same period last year, projection and earlier years — company-wide or for a team. */
@@ -135,6 +138,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
   const today = isoDateIST();
   const fy = currentFy();
   const todos = await todosOf(user.id);
+  const clearedAt = (await db.user.findUnique({ where: { id: user.id }, select: { achievementsClearedAt: true } }))?.achievementsClearedAt ?? null;
 
   // Employees: the prototype's Employee View — own quarter target against own WIP, My WIP, My day, incentive.
   if (!isAdminOrOwner(user)) {
@@ -146,7 +150,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
         where: { bookedForId: user.id, status: { in: ["REQUESTED", "CONFIRMED"] }, pickupDate: { gte: isoToDate(today) } },
         orderBy: [{ pickupDate: "asc" }, { pickupTime: "asc" }],
       }),
-      achievementsSince(monthStart(today), [user.id]),
+      achievementsSince(monthStart(today), [user.id], clearedAt),
       incentiveFor(user.id, today),
       payrollEmployees(user),
       employeeInvoicesSummary(user, today),
@@ -216,7 +220,7 @@ export async function dashboardData(user: SessionUser, view: ViewState): Promise
   const [revenue, pipeline, achievements] = await Promise.all([
     seesFinance ? revenueBlock(today, teamIds) : null,
     pipelineFor({ AND: [wipScope(user), team] }),
-    achievementsSince(monthStart(today), seesAllWip ? teamIds : teamIds ? teamIds.filter((id) => id === user.id) : [user.id]),
+    achievementsSince(monthStart(today), seesAllWip ? teamIds : teamIds ? teamIds.filter((id) => id === user.id) : [user.id], clearedAt),
   ]);
   const target = revenue
     ? {
