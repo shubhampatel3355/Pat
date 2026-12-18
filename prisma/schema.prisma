@@ -72,6 +72,8 @@ model User {
   tallyEmployee      TallyEmployee?
   filesUploaded      File[]          @relation("FileUploadedBy")
   filesOwned         File[]          @relation("FileOwner")
+  vaultFoldersOwned  VaultFolder[]   @relation("VaultFolderOwner")
+  vaultFoldersMade   VaultFolder[]   @relation("VaultFolderCreatedBy")
   achievements       Achievement[]
   notifications      Notification[]
   auditLogs          AuditLog[]
@@ -873,30 +875,60 @@ model Folder {
 }
 
 model File {
-  id           String     @id @default(uuid(7)) @db.Uuid
-  folderId     String?    @map("folder_id") @db.Uuid
-  name         String
-  storageKey   String     @unique @map("storage_key")
-  sizeBytes    Int        @map("size_bytes")
-  mime         String
-  sha256       String
-  ownerUserId  String?    @map("owner_user_id") @db.Uuid
-  invoiceId    String?    @map("invoice_id") @db.Uuid
-  uploadedById String     @map("uploaded_by_id") @db.Uuid
-  scanStatus   ScanStatus @default(SKIPPED) @map("scan_status")
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(3)
+  id            String     @id @default(uuid(7)) @db.Uuid
+  folderId      String?    @map("folder_id") @db.Uuid
+  name          String
+  storageKey    String     @unique @map("storage_key")
+  sizeBytes     Int        @map("size_bytes")
+  mime          String
+  sha256        String
+  ownerUserId   String?    @map("owner_user_id") @db.Uuid
+  invoiceId     String?    @map("invoice_id") @db.Uuid
+  uploadedById  String     @map("uploaded_by_id") @db.Uuid
+  /// The vault folder it's in, within its section; null at the section's top level (and for invoice attachments).
+  vaultFolderId String?    @map("vault_folder_id") @db.Uuid
+  scanStatus    ScanStatus @default(SKIPPED) @map("scan_status")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime?  @map("deleted_at") @db.Timestamptz(3)
 
-  folder     Folder?  @relation(fields: [folderId], references: [id])
-  owner      User?    @relation("FileOwner", fields: [ownerUserId], references: [id])
-  invoice    Invoice? @relation(fields: [invoiceId], references: [id])
-  uploadedBy User     @relation("FileUploadedBy", fields: [uploadedById], references: [id])
+  folder      Folder?      @relation(fields: [folderId], references: [id])
+  owner       User?        @relation("FileOwner", fields: [ownerUserId], references: [id])
+  invoice     Invoice?     @relation(fields: [invoiceId], references: [id])
+  uploadedBy  User         @relation("FileUploadedBy", fields: [uploadedById], references: [id])
+  vaultFolder VaultFolder? @relation(fields: [vaultFolderId], references: [id], onDelete: SetNull)
 
   @@index([folderId, deletedAt])
   @@index([ownerUserId])
   @@index([invoiceId])
+  @@index([vaultFolderId])
+  /// Storage used: what each person has uploaded and not deleted.
+  @@index([uploadedById, deletedAt])
   @@map("files")
+}
+
+/// A folder made in the vault, inside one of its sections (Pat Michaels, Client or Employee Documents) or inside another
+/// folder of the same section. In Employee Documents it belongs to one employee's documents, like the files in it.
+model VaultFolder {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  section     FolderKey
+  parentId    String?   @map("parent_id") @db.Uuid
+  name        String
+  /// Employee Documents only: whose documents it holds.
+  ownerUserId String?   @map("owner_user_id") @db.Uuid
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  parent    VaultFolder?  @relation("VaultFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  VaultFolder[] @relation("VaultFolderTree")
+  owner     User?         @relation("VaultFolderOwner", fields: [ownerUserId], references: [id])
+  createdBy User          @relation("VaultFolderCreatedBy", fields: [createdById], references: [id])
+  files     File[]
+
+  @@index([section, parentId])
+  @@index([ownerUserId])
+  @@map("vault_folders")
 }
 
 // ───────────────────────────── Targets, achievements, notifications ─────────────────────────────

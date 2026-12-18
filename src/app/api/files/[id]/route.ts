@@ -3,6 +3,7 @@ import { getApiUser } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { isSameOrigin, metaFromHeaders } from "@/server/request";
 import { canDeleteFile, canViewFile, fileDownloadUrl, findFile } from "@/server/services/files";
+import { storageUsage } from "@/server/services/storage-usage";
 import { storage } from "@/server/storage";
 
 /** Download: permission check, audit, then a 60-second presigned redirect. Never streams from the app disk in production. */
@@ -39,5 +40,6 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/files/[id]">)
   });
   // With bucket versioning on, this leaves a recoverable delete marker.
   await storage().remove(file.storageKey);
-  return Response.json({ ok: true });
+  // The deleter's own storage (a file someone else uploaded frees theirs).
+  return Response.json({ ok: true, storage: await storageUsage(user.id) });
 }

@@ -5,17 +5,24 @@ import { env } from "@/server/env";
 import { can, has } from "@/server/policy";
 import { LIMITS, rateLimit } from "@/server/rate-limit";
 import { isSameOrigin, metaFromHeaders } from "@/server/request";
+import { storageLevel, storageMessage } from "@/lib/storage-quota";
 import { saveUpload, UploadError, type FileDto } from "@/server/services/files";
+import { noteStorageLevel, storageUsage } from "@/server/services/storage-usage";
+import { canSeeVaultFolder, findVaultFolder } from "@/server/services/vault";
 
 const fieldsSchema = z.object({
   folder: z.enum(["PM_DOCUMENTS", "CLIENT_DOCUMENTS", "EMPLOYEE_DOCUMENTS"]).nullable(),
   ownerUserId: z.uuid().nullable(),
   invoiceId: z.uuid().nullable(),
+  vaultFolderId: z.uuid().nullable(),
 });
 
 const MAX_FILES = 10;
 
-/** Multipart upload: `files` (1–10), plus `folder`, optional `ownerUserId` (Employee Documents) or `invoiceId`. */
+/**
+ * Multipart upload: `files` (1–10), plus `folder`, optional `ownerUserId` (Employee Documents), `vaultFolderId` (a folder
+ * in it) or `invoiceId`. Each file must fit in the uploader's storage; the reply says how much they now use.
+ */
 export async function POST(req: Request) {
   if (!isSameOrigin(req.headers)) return Response.json({ error: "Request blocked (cross-site)." }, { status: 403 });
   const user = await getApiUser();
@@ -23,6 +30,10 @@ export async function POST(req: Request) {
 
   const limit = await rateLimit(`upload:${user.id}`, LIMITS.uploadPerUser.limit, LIMITS.uploadPerUser.windowSec);
   if (!limit.ok) return Response.json({ error: "Too many uploads. Wait a few minutes." }, { status: 429, headers: { "retry-after": String(limit.retryAfterSec) } });
+
+  // Nothing more fits: say so before reading the upload at all.
+  const before = await storageUsage(user.id);
+  if (storageLevel(before) === "full") return Response.json({ error: storageMessage(before), storage: before }, { status: 413 });
 
   // Refuse an oversized request before reading it into memory; saveUpload still checks each file.
   const { UPLOAD_MAX_MB } = env();
@@ -40,10 +51,20 @@ export async function POST(req: Request) {
     folder: form.get("folder") || null,
     ownerUserId: form.get("ownerUserId") || null,
     invoiceId: form.get("invoiceId") || null,
+    vaultFolderId: form.get("vaultFolderId") || null,
   });
   if (!parsed.success) return Response.json({ error: "Invalid upload target." }, { status: 400 });
   let { folder, ownerUserId } = parsed.data;
-  const { invoiceId } = parsed.data;
+  const { invoiceId, vaultFolderId } = parsed.data;
+
+  // Into a vault folder: its section, and in Employee Documents, whose documents it holds.
+  if (vaultFolderId) {
+    const vf = await findVaultFolder(vaultFolderId);
+    if (invoiceId || !vf || !canSeeVaultFolder(user, vf)) return Response.json({ error: "That folder is no longer there." }, { status: 404 });
+    if (folder && folder !== vf.section) return Response.json({ error: "Invalid upload target." }, { status: 400 });
+    folder = vf.section;
+    ownerUserId = vf.ownerUserId;
+  }
 
   // Authorisation
   if (invoiceId) {
@@ -77,10 +98,12 @@ export async function POST(req: Request) {
   const errors: string[] = [];
   for (const file of files) {
     try {
-      saved.push(await saveUpload({ user, meta, file, folderKey: folder, ownerUserId, invoiceId }));
+      saved.push(await saveUpload({ user, meta, file, folderKey: folder, ownerUserId, invoiceId, vaultFolderId }));
     } catch (err) {
       errors.push(err instanceof UploadError ? err.message : `${file.name} could not be uploaded`);
     }
   }
-  return Response.json({ files: saved, errors }, { status: saved.length ? 200 : 400 });
+  const storage = await storageUsage(user.id);
+  await noteStorageLevel(user.id, before, storage);
+  return Response.json({ files: saved, errors, storage }, { status: saved.length ? 200 : 400 });
 }

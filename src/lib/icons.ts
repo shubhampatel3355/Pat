@@ -51,6 +51,11 @@ export const ICONS = {
   close: "M6 6l12 12M18 6 6 18",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   sync: "M20 11A8 8 0 0 0 5.7 6.3L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.7L20 16M20 20v-4h-4",
+  folderPlus: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v6M9 13.5h6",
+  folderMove: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8.5 13.5h7M13 11l2.5 2.5L13 16",
+  edit: "M4 20h4L18.5 9.5l-4-4L4 16zM13.5 6.5l4 4",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  warning: "M12 4 2.5 20h19zM12 10v4.5M12 17.5h.01",
 } as const;
 
 export type IconName = keyof typeof ICONS;

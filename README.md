@@ -138,6 +138,11 @@ virus-scanned when `CLAMAV_HOST` is set, and stored in S3/MinIO; downloads are 6
 rest" when it is on. Employee Documents are visible to the employee they belong to and to people with
 *All employee documents*.
 
+Folders can be made inside each vault section, to any depth, by anyone who may upload there; renaming, moving and
+deleting a folder follows the rule for deleting files (their own, or anyone's with *Delete anyone's documents*). Each
+person may upload up to `STORAGE_QUOTA_GB` (2 GB by default): the vault shows how much they've used, warns at 80% and
+90%, and the server refuses uploads that wouldn't fit.
+
 ## Demo data (development only)
 
 `pnpm db:seed:demo` loads the design prototype's sample team, WIP rows, targets and to-dos (dates shifted so

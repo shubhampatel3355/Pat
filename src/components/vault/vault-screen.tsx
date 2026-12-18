@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { formatDate } from "@/lib/dates";
+import { storageLevel } from "@/lib/storage-quota";
 import { formatBytes } from "@/lib/upload-client";
 import type { FolderCardDto } from "@/server/services/vault";
 import type { UserOption } from "@/server/services/wip";
@@ -11,12 +12,16 @@ import { EmptyState } from "../ui/bits";
 import { Icon } from "../ui/icon";
 import { Presence } from "../ui/motion";
 import { Page, PageHeader } from "../ui/page";
+import { useLive } from "../shell/live";
+import { StorageMeter } from "./storage-meter";
 import { UploadModal, type UploadLimits } from "./upload-modal";
 
 const CHIP = "flex h-6 items-center rounded-pill bg-white/16 px-2.5 text-xs";
 
 export function VaultScreen({ folders, employees, me, encrypted, limits }: { folders: FolderCardDto[]; employees: UserOption[] | null; me: string; encrypted: boolean; limits: UploadLimits }) {
   const [upload, setUpload] = useState(false);
+  const { storage } = useLive();
+  const full = storageLevel(storage) === "full";
   const total = folders.reduce((a, f) => a + f.count, 0);
   return (
     <Page>
@@ -25,12 +30,13 @@ export function VaultScreen({ folders, employees, me, encrypted, limits }: { fol
         meta={`${folders.length} folder${folders.length === 1 ? "" : "s"} · ${total} file${total === 1 ? "" : "s"}${encrypted ? " · encrypted at rest" : ""}`}
         actions={
           folders.length > 0 && (
-            <Button icon="upload" onClick={() => setUpload(true)}>
+            <Button icon="upload" disabled={full} title={full ? "Your storage is full" : undefined} onClick={() => setUpload(true)}>
               Upload
             </Button>
           )
         }
       />
+      <StorageMeter />
       {folders.length === 0 ? (
         <EmptyState className="rounded-card bg-card">You don’t have access to any vault folders yet.</EmptyState>
       ) : (

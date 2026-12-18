@@ -12,4 +12,6 @@ export const E2E = {
   partner: { email: "arjun@patmichaels.in", password: demoPassword },
   admin: { email: "anita@patmichaels.in", password: demoPassword },
   employee: { email: "neha@patmichaels.in", password: demoPassword },
+  // An employee whose storage is all but full (tests/e2e/prepare-db.ts).
+  storageFull: { email: "sana@patmichaels.in", password: demoPassword },
 };

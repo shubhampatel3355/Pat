@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { StorageUsage } from "@/lib/storage-quota";
+import { STORAGE_EVENT } from "@/lib/upload-client";
 
 export interface LiveNotification {
   id: string;
@@ -33,6 +35,8 @@ export interface LiveSnapshot {
   activity: LiveActivity[];
   /** Achievements newer than the user's last view — triggers the celebration pop-up. */
   newAchievements: LiveAchievement[];
+  /** What the person's uploads take up, against their allowance (the vault's storage bar). */
+  storage: StorageUsage;
 }
 
 interface LiveContextValue extends LiveSnapshot {
@@ -44,7 +48,10 @@ const LiveContext = createContext<LiveContextValue | null>(null);
 
 const POLL_MS = 15_000;
 
-/** Polls /api/live (notifications + team activity) while the tab is visible. */
+/**
+ * Polls /api/live (notifications, team activity, storage) while the tab is visible. An upload or delete on this page
+ * announces the new storage at once (STORAGE_EVENT), so the storage bar doesn't wait for the next poll.
+ */
 export function LiveProvider({ initial, children }: { initial: LiveSnapshot; children: React.ReactNode }) {
   const [snap, setSnap] = useState<LiveSnapshot>(initial);
   // A server action's refresh() re-renders the layout with a fresh snapshot: adopt it immediately
@@ -78,6 +85,15 @@ export function LiveProvider({ initial, children }: { initial: LiveSnapshot; chi
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    const onStorage = (e: Event) => {
+      const storage = (e as CustomEvent<StorageUsage>).detail;
+      if (storage) setSnap((s) => ({ ...s, storage }));
+    };
+    window.addEventListener(STORAGE_EVENT, onStorage);
+    return () => window.removeEventListener(STORAGE_EVENT, onStorage);
+  }, []);
 
   const markAllReadLocally = useCallback(() => {
     setSnap((s) => ({ ...s, unread: 0, notifications: s.notifications.map((n) => ({ ...n, read: true })) }));

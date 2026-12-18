@@ -261,6 +261,7 @@ image already runs in production mode.
 | `S3_SSE` | Optional | `AES256` only if MinIO has `MINIO_KMS_SECRET_KEY`; the Vault then shows "encrypted at rest" |
 | `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM` | With email | Hostinger: `smtp.hostinger.com`, `465`, `SMTP_SECURE=true`, mailbox user and password |
 | `CLAMAV_HOST` | Optional | The ClamAV service's address, if you add one |
+| `STORAGE_QUOTA_GB` | Optional | How much each person may upload (vault documents and invoice attachments, until they delete them). Default `2` |
 | `SENTRY_DSN` | Optional | Error reporting |
 
 The full list is in [`.env.example`](../.env.example). The app validates all of this at start and stops with a readable list

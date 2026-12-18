@@ -3,9 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { FolderKey } from "@/generated/prisma/enums";
-import { UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, uploadFiles, uploadSummary } from "@/lib/upload-client";
+import { noRoomFor, storageFree, storageLevel, storageMessage } from "@/lib/storage-quota";
+import { formatBytes, UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, uploadFiles, uploadSummary } from "@/lib/upload-client";
 import type { FolderCardDto } from "@/server/services/vault";
 import type { UserOption } from "@/server/services/wip";
+import { useLive } from "../shell/live";
 import { inputClass, LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Modal } from "../ui/overlay";
@@ -40,11 +42,19 @@ export function UploadModal({
   const [target, setTarget] = useState<FolderKey>(initial ?? folders[0]!.key);
   const [owner, setOwner] = useState(me);
   const [busy, setBusy] = useState(false);
+  const { storage } = useLive();
+  const full = storageLevel(storage) === "full";
   const folder = folders.find((f) => f.key === target)!;
 
   const upload = async (list: FileList | null) => {
     const files = Array.from(list ?? []);
     if (!files.length) return;
+    // The server checks again; this saves sending files that can't fit.
+    const noRoom = noRoomFor(
+      files.map((f) => f.size),
+      storage,
+    );
+    if (noRoom) return show(noRoom, "error");
     setBusy(true);
     const res = await uploadFiles(files, { folder: target, ownerUserId: target === "EMPLOYEE_DOCUMENTS" ? owner : undefined });
     setBusy(false);
@@ -95,9 +105,14 @@ export function UploadModal({
           </select>
         </label>
       )}
+      {full && (
+        <p role="alert" className="m-0 rounded-row px-3 py-2 text-xs leading-4" style={{ background: "color-mix(in srgb, #E5484D 14%, transparent)" }}>
+          {storageMessage(storage)}
+        </p>
+      )}
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || full}
         onClick={() => input.current?.click()}
         className="hit-44 flex h-11 items-center justify-center gap-2 rounded-pill border-0 bg-primary text-sm font-medium text-white shadow-primary hover:bg-primary-hover disabled:bg-steel"
       >
@@ -116,7 +131,7 @@ export function UploadModal({
         }}
       />
       <span className="text-center text-[11px] text-muted">
-        {UPLOAD_TYPES_LABEL} · up to {limits.maxMb} MB each{limits.scanned ? " · virus-scanned before saving" : ""}
+        {UPLOAD_TYPES_LABEL} · up to {limits.maxMb} MB each{limits.scanned ? " · virus-scanned before saving" : ""} · {formatBytes(storageFree(storage))} of your storage free
       </span>
     </Modal>
   );

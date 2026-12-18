@@ -54,6 +54,8 @@ const schema = z
     /** Server-side encryption for uploads ("AES256" = SSE-S3; MinIO needs KMS configured, see docs/DEPLOY.md). */
     S3_SSE: z.enum(["", "AES256"]).default(""),
     UPLOAD_MAX_MB: z.coerce.number().positive().max(100).default(25),
+    /** Storage each person may fill with their uploads (vault documents and invoice attachments), in GB. */
+    STORAGE_QUOTA_GB: z.coerce.number().positive().max(1000).default(2),
 
     /** smtp = SMTP_* below; graph = Microsoft 365 via MS_GRAPH_* (the system mailbox is MAIL_FROM's address); file = development. */
     MAIL_DRIVER: z.enum(["smtp", "graph", "file"]).default("smtp"),

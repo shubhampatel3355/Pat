@@ -10,6 +10,8 @@ import type { RequestMeta } from "../request";
 import { scanBuffer } from "../storage/clamav";
 import { storage } from "../storage";
 import { ALLOWED_DESCRIPTION, sniffFile } from "../storage/sniff";
+import { noRoomFor } from "@/lib/storage-quota";
+import { lockStorage, storageUsage } from "./storage-usage";
 
 export interface FileDto {
   id: string;
@@ -20,6 +22,8 @@ export interface FileDto {
   uploadedAt: string;
   uploadedBy: string;
   ownerName: string | null;
+  /** Employee Documents: whose documents it is. */
+  ownerUserId: string | null;
   canDelete: boolean;
 }
 
@@ -89,14 +93,24 @@ interface SaveInput {
   folderKey: FolderKey | null;
   ownerUserId: string | null;
   invoiceId: string | null;
+  /** A vault folder within `folderKey` (checked by the caller); null for the section's top level. */
+  vaultFolderId?: string | null;
 }
 
-/** Validates, scans and stores one upload, then records it (and an audit entry). */
-export async function saveUpload({ user, meta, file, folderKey, ownerUserId, invoiceId }: SaveInput): Promise<FileDto> {
+/** A refusal for want of space, raised inside the transaction (the stored object is then removed). */
+class NoRoomError extends Error {}
+
+/**
+ * Validates, scans and stores one upload within the uploader's storage, then records it (and an audit entry). The
+ * room left is checked before the file is read, and again under a per-person lock as it is recorded.
+ */
+export async function saveUpload({ user, meta, file, folderKey, ownerUserId, invoiceId, vaultFolderId = null }: SaveInput): Promise<FileDto> {
   const maxBytes = env().UPLOAD_MAX_MB * 1024 * 1024;
   if (file.size === 0) throw new UploadError(`${file.name} is empty`);
   if (file.size > maxBytes) throw new UploadError(`${file.name} is larger than ${env().UPLOAD_MAX_MB} MB`);
   const name = file.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 180) || "file";
+  const noRoom = noRoomFor([file.size], await storageUsage(user.id));
+  if (noRoom) throw new UploadError(`${name}: ${noRoom}`);
   const buf = Buffer.from(await file.arrayBuffer());
 
   const type = sniffFile(name, buf);
@@ -121,26 +135,32 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
   const storageKey = `${folderKey?.toLowerCase().replace(/_/g, "-") ?? "attachments"}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${type.ext}`;
   await storage().put(storageKey, buf, type.mime);
 
-  const row = await db.$transaction(async (tx) => {
-    const created = await tx.file.create({
-      data: {
-        folderId: folder?.id ?? null,
-        name,
-        storageKey,
-        sizeBytes: buf.length,
-        mime: type.mime,
-        sha256,
-        ownerUserId,
-        invoiceId,
-        uploadedById: user.id,
-        scanStatus: verdict.status,
-      },
-      include: {
-        uploadedBy: { select: { name: true } },
-        owner: { select: { name: true } },
-        folder: { select: { key: true } },
-        invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
-      },
+  let row;
+  try {
+    row = await db.$transaction(async (tx) => {
+      await lockStorage(tx, user.id);
+      const full = noRoomFor([buf.length], await storageUsage(user.id, tx));
+      if (full) throw new NoRoomError(`${name}: ${full}`);
+      const created = await tx.file.create({
+        data: {
+          folderId: folder?.id ?? null,
+          vaultFolderId,
+          name,
+          storageKey,
+          sizeBytes: buf.length,
+          mime: type.mime,
+          sha256,
+          ownerUserId,
+          invoiceId,
+          uploadedById: user.id,
+          scanStatus: verdict.status,
+        },
+        include: {
+          uploadedBy: { select: { name: true } },
+          owner: { select: { name: true } },
+          folder: { select: { key: true } },
+          invoice: { select: { createdById: true, brokers: { select: { userId: true } } } },
+        },
     });
     await writeAudit(tx, {
       actor: user,
@@ -155,7 +175,15 @@ export async function saveUpload({ user, meta, file, folderKey, ownerUserId, inv
       subjectUserIds: ownerUserId ? [ownerUserId] : [],
     });
     return created;
-  });
+    });
+  } catch (err) {
+    // Nothing points at the stored object any more.
+    await storage()
+      .remove(storageKey)
+      .catch(() => {});
+    if (err instanceof NoRoomError) throw new UploadError(err.message);
+    throw err;
+  }
 
   return toFileDto(user, row);
 }
@@ -186,6 +214,7 @@ export function toFileDto(
     uploadedAt: f.createdAt.toISOString(),
     uploadedBy: f.uploadedBy.name,
     ownerName: f.owner?.name ?? null,
+    ownerUserId: f.ownerUserId,
     canDelete: canDeleteFile(user, f),
   };
 }

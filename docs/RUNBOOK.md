@@ -79,6 +79,8 @@ SELECT name, created_on, output FROM pgboss.job WHERE state = 'failed' ORDER BY 
 - A general upload error with an S3 error in the logs: MinIO down, or wrong `S3_*` credentials (the app user
   needs the bucket policy from DEPLOY step 5).
 - A message about the file type or size: working as designed (`UPLOAD_MAX_MB`, content checks).
+- "Your storage is full" or "only … is free": the person has used their allowance (`STORAGE_QUOTA_GB`, 2 GB each by
+  default). They free space by deleting files they uploaded; raising the variable and redeploying gives everyone more.
 - "The virus scanner is unavailable": with `CLAMAV_HOST` set, uploads are refused while ClamAV is unreachable.
   Fix ClamAV, or unset the variable and redeploy to accept uploads unscanned for the time being.
 

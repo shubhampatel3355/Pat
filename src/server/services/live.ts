@@ -5,17 +5,18 @@ import { initialsOf } from "../auth/session";
 import { db } from "../db";
 import { isAdminOrOwner, type SessionUser } from "../policy";
 import { feedScope } from "../policy/scopes";
+import { storageUsage } from "./storage-usage";
 
 const ACHIEVEMENT_WINDOW_DAYS = 30;
 
-/** Notifications, team activity and fresh achievements for the shell (also served by /api/live). */
+/** Notifications, team activity, fresh achievements and the person's storage for the shell (also served by /api/live). */
 export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
   const me = await db.user.findUnique({ where: { id: user.id }, select: { achievementsSeenAt: true, createdAt: true } });
   const windowStart = new Date(Date.now() - ACHIEVEMENT_WINDOW_DAYS * 86_400_000);
   const seenAt = me?.achievementsSeenAt ?? me?.createdAt ?? windowStart;
   const since = seenAt > windowStart ? seenAt : windowStart;
 
-  const [notifications, unread, feed, achievements] = await Promise.all([
+  const [notifications, unread, feed, achievements, storage] = await Promise.all([
     db.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 20 }),
     db.notification.count({ where: { userId: user.id, readAt: null } }),
     db.auditLog.findMany({ where: feedScope(user), orderBy: { createdAt: "desc" }, take: 14, select: { id: true, actorName: true, text: true, module: true, createdAt: true } }),
@@ -24,9 +25,11 @@ export async function liveSnapshot(user: SessionUser): Promise<LiveSnapshot> {
       orderBy: { createdAt: "desc" },
       take: 6,
     }),
+    storageUsage(user.id),
   ]);
 
   return {
+    storage,
     unread,
     notifications: notifications.map((n) => ({ id: n.id, text: n.text, href: n.href, at: n.createdAt.toISOString(), read: Boolean(n.readAt) })),
     activity: feed.map((a) => ({

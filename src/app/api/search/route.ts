@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
       where: { AND: [searchableFiles(user), { name: contains }] },
       take: 5,
       orderBy: { createdAt: "desc" },
-      select: { id: true, name: true, sizeBytes: true, folder: { select: { key: true, name: true } } },
+      select: { id: true, name: true, sizeBytes: true, folder: { select: { key: true, name: true } }, vaultFolder: { select: { id: true, name: true } } },
     }),
   ]);
   const today = isoDateIST();
@@ -96,7 +96,18 @@ export async function GET(req: NextRequest) {
     },
     {
       label: "Documents",
-      items: files.flatMap((f) => (f.folder ? [{ label: f.name, meta: `${f.folder.name}`, href: `/vault/${SLUG_BY_FOLDER[f.folder.key]}?fresh=${f.id}`, icon: "vault" }] : [])),
+      items: files.flatMap((f) =>
+        f.folder
+          ? [
+              {
+                label: f.name,
+                meta: f.vaultFolder ? `${f.folder.name} › ${f.vaultFolder.name}` : f.folder.name,
+                href: `/vault/${SLUG_BY_FOLDER[f.folder.key]}?${f.vaultFolder ? `folder=${f.vaultFolder.id}&` : ""}fresh=${f.id}`,
+                icon: "vault",
+              },
+            ]
+          : [],
+      ),
     },
   ].filter((g) => g.items.length);
 

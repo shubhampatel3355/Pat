@@ -39,6 +39,16 @@ async function main() {
     // Nothing has been read from the Tally PC yet: every report is due, and Settings waits for the PC.
     await prisma.$executeRaw`DELETE FROM tally_sync_reports`;
     await prisma.$executeRaw`DELETE FROM settings WHERE key IN ('tally.books', 'tally.agent')`;
+    // Contracts & Vault: no folders yet. Sana's uploads take up all but 10 KB of her 2 GB: her demo files and one big one
+    // (a record only: there's no such file in storage), for vault-folders.spec.ts.
+    await prisma.$executeRaw`DELETE FROM vault_folders`;
+    await prisma.$executeRaw`DELETE FROM files WHERE storage_key = 'e2e/storage-filler.zip'`;
+    await prisma.$executeRaw`
+      INSERT INTO files (id, folder_id, name, storage_key, size_bytes, mime, sha256, owner_user_id, uploaded_by_id, scan_status, created_at, updated_at)
+      SELECT gen_random_uuid(), f.id, 'Site survey photos (archive).zip', 'e2e/storage-filler.zip',
+        1999990000 - COALESCE((SELECT SUM(x.size_bytes) FROM files x WHERE x.uploaded_by_id = u.id AND x.deleted_at IS NULL), 0)::int,
+        'application/zip', repeat('0', 64), u.id, u.id, 'SKIPPED', now(), now()
+      FROM folders f, users u WHERE f.key = 'EMPLOYEE_DOCUMENTS' AND u.email = ${E2E.storageFull.email}`;
     // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;
