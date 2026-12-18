@@ -25,7 +25,7 @@ export function TaskDrawer({ task, today, onClose, onEdit }: { task: TaskDto; to
   const remove = useAction(deleteTaskAction, { onSuccess: onClose });
 
   const setReminder = (k: "remindInApp" | "remindEmail", v: boolean) =>
-    void reminders.run({ id: task.id, remindInApp: task.reminders.inApp, remindEmail: task.reminders.email, remindWhatsapp: task.reminders.whatsapp, [k]: v });
+    void reminders.run({ id: task.id, remindInApp: task.reminders.inApp, remindEmail: task.reminders.email, [k]: v });
   const send = () => {
     if (comment.trim()) void post.run({ taskId: task.id, body: comment });
   };
@@ -76,12 +76,9 @@ export function TaskDrawer({ task, today, onClose, onEdit }: { task: TaskDto; to
 
       <div className="flex flex-col gap-2 rounded-[20px] bg-surface p-3">
         <span className={LABEL}>Reminders</span>
-        <div className="flex flex-wrap gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <Toggle showLabel label="In-app" checked={task.reminders.inApp} disabled={!task.canEdit || reminders.pending} onChange={(v) => setReminder("remindInApp", v)} />
           <Toggle showLabel label="Email" checked={task.reminders.email} disabled={!task.canEdit || reminders.pending} onChange={(v) => setReminder("remindEmail", v)} />
-          <span title="Connect WhatsApp in Settings → Integrations to send WhatsApp reminders">
-            <Toggle showLabel label="WhatsApp" checked={task.reminders.whatsapp} disabled onChange={() => {}} />
-          </span>
         </div>
       </div>
 

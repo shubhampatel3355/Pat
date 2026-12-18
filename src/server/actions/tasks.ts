@@ -44,7 +44,6 @@ function taskColumns(input: z.output<typeof taskInputSchema>, assigneeId: string
     leadId: input.leadId,
     remindInApp: input.remindInApp,
     remindEmail: input.remindEmail,
-    remindWhatsapp: input.remindWhatsapp,
   };
 }
 
@@ -151,7 +150,7 @@ export const setTaskRemindersAction = defineAction({
   handler: async ({ user, input, meta }) => {
     const before = await loadTask(user, input.id);
     await db.$transaction(async (tx) => {
-      const updated = await tx.task.update({ where: { id: before.id }, data: { remindInApp: input.remindInApp, remindEmail: input.remindEmail, remindWhatsapp: input.remindWhatsapp } });
+      const updated = await tx.task.update({ where: { id: before.id }, data: { remindInApp: input.remindInApp, remindEmail: input.remindEmail } });
       await scheduleTaskReminder(tx, updated);
       await writeAudit(tx, {
         actor: user,
@@ -160,7 +159,7 @@ export const setTaskRemindersAction = defineAction({
         text: `${user.name} changed reminders on “${before.title}”`,
         entityType: "Task",
         entityId: before.id,
-        before: { remindInApp: before.remindInApp, remindEmail: before.remindEmail, remindWhatsapp: before.remindWhatsapp },
+        before: { remindInApp: before.remindInApp, remindEmail: before.remindEmail },
         after: input,
         meta,
         visibility: "RESTRICTED",

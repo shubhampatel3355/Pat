@@ -3,7 +3,6 @@ import { dateToIso, formatDateTimeShort, istToInstant } from "@/lib/dates";
 import { db, type Tx } from "../db";
 import { reminderEmail } from "../email/templates";
 import { env } from "../env";
-import { logger } from "../logger";
 import { enqueue, QUEUES, type ReminderJob } from "../queue";
 
 /**
@@ -63,5 +62,4 @@ export async function handleReminder(job: ReminderJob) {
     const mail = reminderEmail({ name: task.assignee.name, what: task.title, when: formatDateTimeShort(task.dueAt), link: `${appUrl}/follow-ups?task=${task.id}` });
     await enqueue(QUEUES.email, { to: task.assignee.email, subject: mail.subject, html: mail.html, text: mail.text });
   }
-  if (task.remindWhatsapp) logger.info({ taskId: task.id }, "WhatsApp reminder requested but the WhatsApp integration is not enabled");
 }

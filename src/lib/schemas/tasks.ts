@@ -10,13 +10,12 @@ const taskFields = {
   leadId: z.uuid().nullable(),
   remindInApp: z.boolean(),
   remindEmail: z.boolean(),
-  remindWhatsapp: z.boolean(),
 };
 
 export const taskInputSchema = z.object(taskFields);
 export const taskUpdateSchema = z.object({ id: z.uuid(), ...taskFields });
 export const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(["TODO", "IN_PROGRESS", "DONE"]) });
-export const taskRemindersSchema = z.object({ id: z.uuid(), remindInApp: z.boolean(), remindEmail: z.boolean(), remindWhatsapp: z.boolean() });
+export const taskRemindersSchema = z.object({ id: z.uuid(), remindInApp: z.boolean(), remindEmail: z.boolean() });
 export const taskCommentSchema = z.object({ taskId: z.uuid(), body: text(1000).pipe(z.string().min(1, "Write a comment")) });
 
 const followUpFields = {

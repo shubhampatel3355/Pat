@@ -53,6 +53,8 @@ async function main() {
     // Achievements: nobody has cleared theirs, and the deals achievements-clear.spec.ts records are gone.
     await prisma.$executeRaw`UPDATE users SET achievements_cleared_at = NULL`;
     await prisma.$executeRaw`DELETE FROM achievements WHERE meta = 'E2E test deal'`;
+    // Tasks made by followups-tasks.spec.ts (their comments go with them).
+    await prisma.$executeRaw`DELETE FROM tasks WHERE title LIKE 'E2E %'`;
     // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;

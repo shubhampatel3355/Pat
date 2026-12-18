@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { TaskPriority } from "@/generated/prisma/enums";
 import { TASK_PRIORITIES } from "@/lib/constants";
 import { DEFAULT_TASK_TIME, splitInstant } from "@/lib/tasks";
@@ -10,6 +10,7 @@ import type { LeadOption, TaskDto } from "@/server/services/tasks";
 import type { UserOption } from "@/server/services/wip";
 import { Toggle } from "../ui/bits";
 import { Button } from "../ui/button";
+import { cn } from "../ui/cn";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Modal } from "../ui/overlay";
 import { ChoiceChips } from "../ui/segmented";
@@ -46,9 +47,9 @@ export function TaskModal({
     leadId: task?.lead?.id ?? defaultLeadId ?? null,
     remindInApp: task?.reminders.inApp ?? true,
     remindEmail: task?.reminders.email ?? false,
-    remindWhatsapp: task?.reminders.whatsapp ?? false,
   });
   const [error, setError] = useState<string | null>(null);
+  const remindersId = useId();
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((s) => ({ ...s, [k]: v }));
     setError(null);
@@ -91,38 +92,49 @@ export function TaskModal({
       </div>
       <div className="flex flex-col gap-1.5">
         <span className={LABEL}>Due</span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <ChoiceChips
-            label="Due"
-            options={[...QUICK_DUES.map((b) => ({ value: b as DueBucket | "NONE", label: DUE_LABEL[b] })), { value: "NONE" as const, label: "No date" }]}
-            value={f.dueDate ? (activeBucket ?? ("" as DueBucket)) : "NONE"}
-            onChange={(b) => setF((s) => ({ ...s, dueDate: b === "NONE" ? null : bucketToDate(b, today), dueTime: b === "NONE" ? null : (s.dueTime ?? DEFAULT_TASK_TIME) }))}
+        <ChoiceChips
+          label="Due"
+          options={[...QUICK_DUES.map((b) => ({ value: b as DueBucket | "NONE", label: DUE_LABEL[b] })), { value: "NONE" as const, label: "No date" }]}
+          value={f.dueDate ? (activeBucket ?? ("" as DueBucket)) : "NONE"}
+          onChange={(b) => setF((s) => ({ ...s, dueDate: b === "NONE" ? null : bucketToDate(b, today), dueTime: b === "NONE" ? null : (s.dueTime ?? DEFAULT_TASK_TIME) }))}
+        />
+        <div className="mt-1 grid grid-cols-2 gap-2">
+          <input type="date" aria-label="Due date" value={f.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} className={FIELD} />
+          <input
+            type="time"
+            aria-label="Due time"
+            value={f.dueTime ?? ""}
+            disabled={!f.dueDate}
+            onChange={(e) => set("dueTime", e.target.value || null)}
+            className={cn(FIELD, "disabled:cursor-not-allowed disabled:opacity-50")}
           />
-          <input type="date" aria-label="Due date" value={f.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} className={inputClass("light", "h-8 w-auto px-3 text-xs")} />
-          <input type="time" aria-label="Due time" value={f.dueTime ?? ""} disabled={!f.dueDate} onChange={(e) => set("dueTime", e.target.value || null)} className={inputClass("light", "h-8 w-auto px-3 text-xs disabled:opacity-50")} />
         </div>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className={LABEL}>Priority</span>
-        <ChoiceChips label="Priority" options={TASK_PRIORITIES} value={f.priority} onChange={(v) => set("priority", v)} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">
+        <div className="flex flex-col gap-1.5">
+          <span className={LABEL}>Priority</span>
+          <ChoiceChips label="Priority" options={TASK_PRIORITIES} value={f.priority} onChange={(v) => set("priority", v)} className="min-h-11 content-center items-center" />
+        </div>
+        <label className="flex min-w-0 flex-col gap-1.5">
+          <span className={LABEL}>Linked WIP row</span>
+          <select value={f.leadId ?? ""} onChange={(e) => set("leadId", e.target.value || null)} className={inputClass("light", "h-11 cursor-pointer px-3")}>
+            <option value="">None</option>
+            {leads.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
-      <label className="flex flex-col gap-1.5">
-        <span className={LABEL}>Linked WIP row</span>
-        <select value={f.leadId ?? ""} onChange={(e) => set("leadId", e.target.value || null)} className={inputClass("light", "h-11 cursor-pointer px-3")}>
-          <option value="">None</option>
-          {leads.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="flex flex-wrap gap-4">
-        <Toggle showLabel label="In-app" checked={f.remindInApp} onChange={(v) => set("remindInApp", v)} />
-        <Toggle showLabel label="Email" checked={f.remindEmail} onChange={(v) => set("remindEmail", v)} />
-        <span title="Connect WhatsApp in Settings → Integrations to send WhatsApp reminders">
-          <Toggle showLabel label="WhatsApp" checked={f.remindWhatsapp} disabled onChange={(v) => set("remindWhatsapp", v)} />
+      <div role="group" aria-labelledby={remindersId} className="flex flex-col gap-1.5">
+        <span id={remindersId} className={LABEL}>
+          Reminders
         </span>
+        <div className="flex min-h-11 flex-wrap items-center gap-x-6 gap-y-2">
+          <Toggle showLabel label="In-app" checked={f.remindInApp} onChange={(v) => set("remindInApp", v)} />
+          <Toggle showLabel label="Email" checked={f.remindEmail} onChange={(v) => set("remindEmail", v)} />
+        </div>
       </div>
       <FormError message={error} />
     </Modal>

@@ -30,7 +30,7 @@ export interface TaskDto {
   priority: TaskPriority;
   status: TaskStatus;
   lead: { id: string; name: string } | null;
-  reminders: { inApp: boolean; email: boolean; whatsapp: boolean };
+  reminders: { inApp: boolean; email: boolean };
   comments: TaskCommentDto[];
   canEdit: boolean;
   canDelete: boolean;
@@ -76,7 +76,7 @@ export async function listTasks(user: SessionUser): Promise<TaskDto[]> {
       priority: t.priority,
       status: t.status,
       lead: t.lead && !t.lead.deletedAt ? { id: t.lead.id, name: t.lead.tenantName } : null,
-      reminders: { inApp: t.remindInApp, email: t.remindEmail, whatsapp: t.remindWhatsapp },
+      reminders: { inApp: t.remindInApp, email: t.remindEmail },
       comments: t.comments.map((c) => ({ id: c.id, author: person(c.author), body: c.body, at: c.createdAt.toISOString() })),
       canEdit: can(user, "update", record),
       canDelete: can(user, "delete", record),

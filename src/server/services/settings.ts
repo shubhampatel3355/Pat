@@ -165,7 +165,7 @@ export function integrationCards(): IntegrationCard[] {
   ];
   if (e.FEATURES.has("integrations-preview")) {
     cards.push(
-      { mono: "WA", name: "WhatsApp Business API", kind: "Messaging", description: "Follow-up messages and task reminders on WhatsApp.", status: "Coming soon", detail: "Planned" },
+      { mono: "WA", name: "WhatsApp Business API", kind: "Messaging", description: "Follow-up messages on WhatsApp.", status: "Coming soon", detail: "Planned" },
       { mono: "GC", name: "Google Calendar", kind: "Calendar", description: "Follow-ups and BD meetings on each person's calendar.", status: "Coming soon", detail: "Planned" },
       { mono: "RZ", name: "Razorpay", kind: "Payments", description: "Payment links on invoices, reconciled automatically.", status: "Coming soon", detail: "Planned" },
     );

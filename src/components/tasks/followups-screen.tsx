@@ -11,6 +11,7 @@ import type { FollowUpDto, LeadOption, TaskDto } from "@/server/services/tasks";
 import type { UserOption } from "@/server/services/wip";
 import { Avatar, EmptyState, StatusPill } from "../ui/bits";
 import { Button, IconButton } from "../ui/button";
+import { cn } from "../ui/cn";
 import { CheckGlyph, Icon } from "../ui/icon";
 import { Presence } from "../ui/motion";
 import { Page, PageHeader } from "../ui/page";
@@ -240,37 +241,54 @@ export function FollowUpsScreen({ followUps, tasks, users, leads, me, today, now
               )}
             </div>
           ) : (
-            <div className="pm-scroll relative overflow-x-auto">
-              <div className="grid min-w-[900px] grid-cols-7 gap-2">
-                {week.map((d) => (
-                  <div key={d.day} className="flex min-h-[320px] flex-col gap-1.5 rounded-[20px] bg-card p-2" style={{ boxShadow: d.day === today ? "0 0 0 1.5px var(--color-primary)" : "none" }}>
-                    <div className="flex items-center justify-between px-1.5 py-1">
-                      <span className="text-[13px] font-medium" style={{ color: d.day === today ? "var(--color-navy-950)" : "var(--color-ink)" }}>
-                        {d.label}
-                      </span>
-                      <span className="text-[11px] text-muted">{d.items.length}</span>
+            // Sized by the space it has, not the window: 7 days across on a laptop, 4 + 3 on a tablet, a list on a phone.
+            <div className="@container">
+              <div role="list" aria-label="Follow-ups this week" className="grid grid-cols-1 gap-2 @md:grid-cols-2 @2xl:grid-cols-4 @5xl:grid-cols-7">
+                {week.map((d) => {
+                  const isToday = d.day === today;
+                  return (
+                    <div
+                      key={d.day}
+                      role="listitem"
+                      aria-current={isToday ? "date" : undefined}
+                      className={cn(
+                        "flex min-h-24 min-w-0 flex-col gap-1.5 rounded-[20px] border-[1.5px] bg-card p-2 @2xl:min-h-44 @5xl:min-h-[300px]",
+                        isToday ? "border-primary" : "border-transparent",
+                      )}
+                    >
+                      <div className="flex h-8 flex-none items-center justify-between gap-2 px-1.5">
+                        <span className={cn("truncate text-[13px] font-medium", isToday ? "text-navy-950" : "text-ink")}>{d.label}</span>
+                        <span className={cn("flex h-5 min-w-5 flex-none items-center justify-center rounded-pill px-1.5 text-[11px]", isToday ? "bg-primary text-white" : "bg-surface text-ink")}>
+                          {d.items.length}
+                          <span className="sr-only"> follow-up{d.items.length === 1 ? "" : "s"}</span>
+                        </span>
+                      </div>
+                      {d.items.length === 0 ? (
+                        <span className="m-auto pb-1 text-[11px] text-muted">No follow-ups</span>
+                      ) : (
+                        d.items.map((f) => {
+                          const overdue = f.tab === "OVERDUE";
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => (f.canEdit ? setFollowUpModal({ open: true, followUp: f }) : f.lead && router.push(`/wip?focus=${f.lead.id}`))}
+                              className={cn(
+                                "flex min-w-0 flex-none flex-col gap-0.5 rounded-[14px] border-0 px-2.5 py-2 text-left transition-[background-color,translate] duration-150 ease-standard hover:-translate-y-px",
+                                overdue ? "bg-primary text-white hover:bg-primary-hover" : "bg-surface text-ink hover:bg-raised",
+                              )}
+                            >
+                              <span className={cn("truncate text-[11px]", overdue ? "text-white/88" : "text-muted")}>
+                                {formatTime12(timeIST(new Date(f.dueAt)))} · {TYPE[f.type]!.label}
+                              </span>
+                              <span className="truncate text-xs font-medium">{f.contactName}</span>
+                            </button>
+                          );
+                        })
+                      )}
                     </div>
-                    {d.items.map((f) => {
-                      const overdue = f.tab === "OVERDUE";
-                      return (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => (f.canEdit ? setFollowUpModal({ open: true, followUp: f }) : f.lead && router.push(`/wip?focus=${f.lead.id}`))}
-                          className="flex flex-col gap-0.5 rounded-[14px] border-0 px-2.5 py-2 text-left hover:bg-raised"
-                          style={{ background: overdue ? "var(--color-primary)" : "var(--color-surface)" }}
-                        >
-                          <span className="text-[11px]" style={{ color: overdue ? "rgba(255,255,255,.88)" : "var(--color-muted)" }}>
-                            {formatTime12(timeIST(new Date(f.dueAt)))} · {TYPE[f.type]!.label}
-                          </span>
-                          <span className="text-xs font-medium" style={{ color: overdue ? "#fff" : "var(--color-ink)" }}>
-                            {f.contactName}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -342,8 +360,8 @@ export function FollowUpsScreen({ followUps, tasks, users, leads, me, today, now
               </RowTable>
             )
           ) : (
-            <div className="pm-scroll relative overflow-x-auto">
-              <div className="grid min-w-[860px] grid-cols-3 gap-2">
+            <div className="@container">
+              <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-3">
                 {TASK_STATUSES.map((col) => {
                   const cards = visibleTasks.filter((t) => t.status === col.value);
                   const isOver = over === col.value && dragging !== null;
@@ -364,8 +382,8 @@ export function FollowUpsScreen({ followUps, tasks, users, leads, me, today, now
                         setOver(null);
                         if (t) setStatus(t, col.value);
                       }}
-                      className="flex min-h-[420px] flex-col gap-1.5 rounded-card p-2 transition-colors duration-200"
-                      style={{ background: isOver ? "linear-gradient(var(--color-primary-tint),var(--color-primary-tint)),var(--color-card)" : "var(--color-card)", boxShadow: isOver ? "0 0 0 1.5px var(--color-primary)" : "none" }}
+                      className="flex min-h-40 min-w-0 flex-col gap-1.5 rounded-card p-2 transition-[background-color,box-shadow] duration-200 @2xl:min-h-[420px]"
+                      style={{ background: isOver ? "linear-gradient(var(--color-primary-tint),var(--color-primary-tint)),var(--color-card)" : "var(--color-card)", boxShadow: isOver ? "inset 0 0 0 1.5px var(--color-primary)" : "none" }}
                     >
                       <div className="flex items-center gap-2 px-2 py-1.5">
                         <span className="h-2 w-2 rounded-pill" style={{ background: col.color }} />

@@ -35,7 +35,6 @@ function Form({ data, existing, leadId }: { data: FollowUpsResponse; existing?: 
   const [lead, setLead] = useState<string>(existing?.lead?.id ?? leadId ?? "none");
   const [inApp, setInApp] = useState(existing?.reminders.inApp ?? true);
   const [email, setEmail] = useState(existing?.reminders.email ?? false);
-  const [whatsapp, setWhatsapp] = useState(existing?.reminders.whatsapp ?? false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   async function save() {
@@ -48,7 +47,6 @@ function Form({ data, existing, leadId }: { data: FollowUpsResponse; existing?: 
       leadId: lead === "none" ? null : lead,
       remindInApp: inApp,
       remindEmail: email,
-      remindWhatsapp: whatsapp,
     };
     const res = existing ? await runAction(update, { id: existing.id, ...fields }) : await runAction(create, fields);
     if (res.ok) router.back();
@@ -68,7 +66,6 @@ function Form({ data, existing, leadId }: { data: FollowUpsResponse; existing?: 
         <View>
           <SwitchRow label="In-app reminder" value={inApp} onChange={setInApp} />
           <SwitchRow label="Email reminder" value={email} onChange={setEmail} />
-          <SwitchRow label="WhatsApp reminder" sub="Sent once WhatsApp is connected" value={whatsapp} onChange={setWhatsapp} />
         </View>
       </Card>
     </FormScreen>

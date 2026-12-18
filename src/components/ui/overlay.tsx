@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "./button";
 import { cn } from "./cn";
@@ -145,9 +145,49 @@ export function Drawer({ open, onClose, width = 520, className, ...content }: Ov
   );
 }
 
-/** Centred frosted-glass modal (prototype: max 640 px, radius 28). */
+/**
+ * Whether a scrolling area has more to show above and below it. A modal draws a hairline under its title and over
+ * its actions only then, so a long form reads as scrollable and a short one looks as it always has.
+ */
+function useScrollEdges() {
+  const [edges, setEdges] = useState({ above: false, below: false });
+  const cleanup = useRef<(() => void) | null>(null);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    cleanup.current?.();
+    cleanup.current = null;
+    if (!el) return;
+    const update = () => {
+      const above = el.scrollTop > 0;
+      const below = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+      setEdges((e) => (e.above === above && e.below === below ? e : { above, below }));
+    };
+    update();
+    // The area keeps its size while what is in it grows (an error line, a wrapped row): watch the contents too.
+    const resize = new ResizeObserver(update);
+    const watch = () => [el, ...Array.from(el.children)].forEach((n) => resize.observe(n));
+    watch();
+    const added = new MutationObserver(() => {
+      watch();
+      update();
+    });
+    added.observe(el, { childList: true });
+    el.addEventListener("scroll", update, { passive: true });
+    cleanup.current = () => {
+      resize.disconnect();
+      added.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, []);
+  return [ref, edges] as const;
+}
+
+/**
+ * Centred frosted-glass modal (prototype: max 640 px, radius 28). The title and the actions stay put; a form taller
+ * than the screen scrolls between them, so the title never scrolls away and Save stays in reach.
+ */
 export function Modal({ open, onClose, width = 640, className, stacked = false, ...content }: OverlayProps) {
   const { root, panel, titleId, closing, title, subtitle, children, footer } = useOverlay(open, onClose, content);
+  const [body, edges] = useScrollEdges();
   if (!root) return null;
   return createPortal(
     <div
@@ -163,15 +203,23 @@ export function Modal({ open, onClose, width = 640, className, stacked = false, 
         ref={panel}
         {...dialogProps(titleId)}
         className={cn(
-          "pm-scroll glass-strong flex max-h-[calc(100%-32px)] w-full flex-col gap-4 overflow-y-auto rounded-panel p-5 shadow-panel outline-none",
+          "glass-strong flex max-h-[calc(100%-32px)] w-full flex-col overflow-hidden rounded-panel shadow-panel outline-none",
           closing ? "animate-modal-out" : "animate-modal-in",
           className,
         )}
         style={{ maxWidth: width }}
       >
-        <Header titleId={titleId} title={title} subtitle={subtitle} onClose={onClose} />
-        {children}
-        {footer && <div className="flex justify-end gap-2">{footer}</div>}
+        <div className={cn("mx-5 flex-none border-b pb-2.5 pt-5 transition-colors duration-150", edges.above ? "border-chip" : "border-transparent")}>
+          <Header titleId={titleId} title={title} subtitle={subtitle} onClose={onClose} />
+        </div>
+        <div ref={body} className={cn("pm-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-5 pt-1.5", footer ? "pb-1.5" : "pb-5")}>
+          {children}
+        </div>
+        {footer && (
+          <div className={cn("mx-5 flex flex-none flex-wrap justify-end gap-2 border-t pb-5 pt-2.5 transition-colors duration-150", edges.below ? "border-chip" : "border-transparent")}>
+            {footer}
+          </div>
+        )}
       </div>
     </div>,
     root,

@@ -31,7 +31,7 @@ export default function TaskDetail() {
 
   const reminders = (patch: Partial<typeof t.reminders>) => {
     const next = { ...t.reminders, ...patch };
-    void runAction(setReminders, { id: t.id, remindInApp: next.inApp, remindEmail: next.email, remindWhatsapp: next.whatsapp });
+    void runAction(setReminders, { id: t.id, remindInApp: next.inApp, remindEmail: next.email });
   };
 
   return (
@@ -70,7 +70,6 @@ export default function TaskDetail() {
         <Card style={{ paddingVertical: 6 }}>
           <SwitchRow label="In the app" value={t.reminders.inApp} onChange={(v) => reminders({ inApp: v })} disabled={!t.canEdit} />
           <SwitchRow label="Email" value={t.reminders.email} onChange={(v) => reminders({ email: v })} disabled={!t.canEdit} />
-          <SwitchRow label="WhatsApp" value={t.reminders.whatsapp} onChange={(v) => reminders({ whatsapp: v })} disabled={!t.canEdit} />
         </Card>
       </Section>
 

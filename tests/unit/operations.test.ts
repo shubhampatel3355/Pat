@@ -92,7 +92,7 @@ describe("BD meeting input", () => {
 });
 
 describe("tasks and follow-ups input", () => {
-  const task = { title: "Send cost sheet", assigneeId: ID, dueDate: "2026-10-23", dueTime: "18:00", priority: "HIGH", leadId: null, remindInApp: true, remindEmail: false, remindWhatsapp: false } as const;
+  const task = { title: "Send cost sheet", assigneeId: ID, dueDate: "2026-10-23", dueTime: "18:00", priority: "HIGH", leadId: null, remindInApp: true, remindEmail: false } as const;
   it("accepts a task, with or without a due date", () => {
     expect(taskInputSchema.safeParse(task).success).toBe(true);
     expect(taskInputSchema.safeParse({ ...task, dueDate: null, dueTime: null }).success).toBe(true);

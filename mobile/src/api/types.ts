@@ -253,7 +253,7 @@ export interface TaskDto {
   priority: TaskPriority;
   status: TaskStatus;
   lead: { id: string; name: string } | null;
-  reminders: { inApp: boolean; email: boolean; whatsapp: boolean };
+  reminders: { inApp: boolean; email: boolean };
   comments: TaskComment[];
   canEdit: boolean;
   canDelete: boolean;
