@@ -41,6 +41,11 @@ while (isSunday(approverMensDay)) approverMensDay = addDays(approverMensDay, 1);
 let ownMensDay = addDays(approverMensDay, 1);
 while (isSunday(ownMensDay)) ownMensDay = addDays(ownMensDay, 1);
 const monthName = `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${year}`;
+// Paid Leave: 1 day is credited for every month so far this year (the demo team all joined before this year).
+const credited = Number(month.slice(5));
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** A day's name in the calendar: "Monday, 2 March 2026". */
+const longDay = (iso: string) => `${WEEKDAY_NAMES[new Date(`${iso}T00:00:00Z`).getUTCDay()]}, ${Number(iso.slice(8))} ${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 
 async function openLeave(page: Page) {
   // Approvers have it in the menu (opened by address, so the pointer doesn't leave the menu rail expanded).
@@ -73,10 +78,13 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Leaves", exact: true })).toHaveCount(0);
   await openLeave(page);
 
-  // Menstrual Leave is built in and locked; other types are added here.
+  // Paid Leave (for everyone) and Menstrual Leave are built in, with their rules locked; other types are added here.
   await page.getByRole("tab", { name: "Leave types" }).click();
+  await expect(page.getByRole("heading", { name: "Paid Leave" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Menstrual Leave" })).toBeVisible();
-  await expect(page.getByText("Rules locked")).toBeVisible();
+  await expect(page.getByText("Rules locked")).toHaveCount(2);
+  await expect(page.getByText("Month to month; lapses 31 Dec")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Offer Paid Leave to employees" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Add leave type" }).click();
   const typeDrawer = page.getByRole("dialog", { name: "Add leave type" });
   await typeDrawer.getByLabel("Leave type name").fill("Casual Leave");
@@ -164,19 +172,20 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await partnerContext.close();
   expect(await mailText(E2E.admin.email, "Leave rejected: Casual Leave", "Month-end close")).toContain("Remarks: Month-end close");
 
-  // Who has taken leave: Neha's 2 days of Casual Leave, 10 left; Menstrual Leave doesn't apply until her gender is set.
+  // Who has taken leave: none of Neha's Paid Leave used yet; her 2 days of Casual Leave, 10 left; Menstrual Leave doesn't
+  // apply until her gender is set.
   await page.reload();
   await page.getByRole("tab", { name: "Who has taken leave" }).click();
   const table = page.getByRole("table", { name: "Leave taken and balance by employee" });
   const row = table.getByRole("row").filter({ hasText: "Neha Sharma" });
   const cells = row.getByRole("cell");
-  // Employee, gender, department, Menstrual taken / balance, Casual taken / balance, total.
-  for (const [i, text] of ["—", "—", "—", "—", "2", "10", "2"].entries()) await expect(cells.nth(i + 1)).toHaveText(text);
+  // Employee, gender, department, Paid taken / balance, Menstrual taken / balance, Casual taken / balance, total.
+  for (const [i, text] of ["—", "—", "0", String(credited), "—", "—", "2", "10", "2"].entries()) await expect(cells.nth(i + 1)).toHaveText(text);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export CSV" }).click();
   const csv = await readFile((await (await download).path())!, "utf8");
   expect(csv.startsWith("﻿")).toBe(true);
-  expect(csv).toContain('"Neha Sharma","","","N/A","N/A","2","10","2"');
+  expect(csv).toContain(`"Neha Sharma","","","0","${credited}","N/A","N/A","2","10","2"`);
 
   // Setting Neha's gender offers her Menstrual Leave: one day a month, no reason asked.
   await row.getByRole("button", { name: "View Neha Sharma's leave history" }).click();
@@ -198,7 +207,7 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
     await expect(mens.getByText(`Menstrual Leave lapses at month end. Pick a date in ${monthName}`)).toBeVisible();
     await mens.getByLabel("From").fill(approverMensDay);
   }
-  await expect(mens.getByLabel("To", { exact: true })).toHaveValue(approverMensDay);
+  await expect(mens.getByLabel("To", { exact: true })).toHaveValue(fmt(approverMensDay));
   await mens.getByRole("button", { name: "Submit request" }).click();
   await expect(mens).toBeHidden();
   await expect(page.getByRole("article", { name: "Neha Sharma, Menstrual Leave, Pending" })).toContainText("No reason needed");
@@ -218,7 +227,7 @@ test("approvers run leave: types, holidays, requests, decisions and the report",
   await expect(member).toBeHidden();
   await openLeave(page);
   const karthik = await newRequest(page, { employee: "Karthik Iyer", from: monday });
-  await expect(karthik.getByLabel("Leave type").locator("option")).toHaveText(["Casual Leave"]);
+  await expect(karthik.getByLabel("Leave type").locator("option")).toHaveText(["Paid Leave", "Casual Leave"]);
   await expect(karthik.getByText(/offered once/)).toHaveCount(0);
 });
 
@@ -230,8 +239,24 @@ test("employees apply for their own leave and see their balances and history", a
   await page.goto("/leaves");
   await expect(page.getByRole("heading", { name: "Leaves", exact: true })).toBeVisible();
 
+  // Paid Leave at a glance: a day credited each month so far, none of it used; unused days carry month to month.
+  const paid = page.getByRole("region", { name: "Your Paid Leave" });
+  await expect(paid.getByRole("group")).toHaveText([/^Available leaves/, /^Pending requests/, /^Carried forward/, /^Leaves taken/, /^Annual leave quota/, /^Monthly leave credit/]);
+  for (const [k, v] of [["Available leaves", credited], ["Pending requests", 0], ["Carried forward", credited - 1], ["Leaves taken", 0], ["Annual leave quota", 12], ["Monthly leave credit", 1]] as const) {
+    await expect(paid.getByRole("group", { name: `${k}: ${v}`, exact: true })).toBeVisible();
+  }
+  await expect(paid.getByRole("group", { name: /^Available leaves/ })).toContainText(`Paid Leave · use by 31 Dec ${year}`);
+  await expect(paid.getByRole("group", { name: /^Leaves taken/ })).toContainText(`Paid Leave in ${year} · plus 2 days of other leave`);
+  await expect(paid.getByRole("group", { name: /^Monthly leave credit/ })).toContainText(`Credited for ${monthName}`);
+  // Paid Leave is offered to everyone, first; Menstrual Leave (Neha's gender is set now) last.
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveText(["Paid Leave", "Casual Leave", "Menstrual Leave"]);
+  await expect(page.getByLabel("Leave type").locator("option:checked")).toHaveText("Paid Leave");
+  // The old "no leave types" card is gone.
+  await expect(page.getByText(/No leave types are set up yet/)).toHaveCount(0);
+
   // What the approvers recorded: 2 days of Casual Leave taken, and a Menstrual Leave day that was rejected.
   const balances = page.getByRole("list", { name: "Leave balances" });
+  await expect(balances.getByRole("listitem", { name: /^Paid Leave/ })).toHaveCount(0);
   await expect(balances.getByRole("listitem", { name: "Casual Leave: 10 left" })).toContainText("of 12 days · 2 taken");
   const history = page.getByRole("list", { name: "Your leave requests" });
   const first = history.getByRole("listitem").filter({ hasText: fmt(monday) });
@@ -276,7 +301,7 @@ test("employees apply for their own leave and see their balances and history", a
   await expect(page.getByLabel("Reason (optional)")).toHaveCount(0);
   const day = ownMensDay;
   await page.getByLabel("From").fill(day);
-  await expect(page.getByLabel("To", { exact: true })).toHaveValue(day);
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(fmt(day));
   await page.getByRole("button", { name: "Submit leave request" }).click();
   await expect(page.getByText(/^Menstrual Leave applied · .* · Paid · emailed to \d+ approvers?$/)).toBeVisible();
   const mens = history.getByRole("listitem").filter({ hasText: fmt(day) });
@@ -424,23 +449,245 @@ test("requests and decisions reach the other screen without a reload, with remar
   await offer.click();
   await expect(partner.getByText("Casual Leave is off · no new requests, and its history stays")).toBeVisible();
   await expect(offer).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByLabel("Leave type").locator("option")).toHaveText(["Menstrual Leave"], { timeout: 30_000 });
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveText(["Paid Leave", "Menstrual Leave"], { timeout: 30_000 });
   await expect(casualCard).toHaveCount(0);
   await expect(mine(wedding)).toContainText("Approved");
   await expect(mine(trip)).toContainText("Pending");
   // Approvers can't add it for anyone either.
   await partner.getByRole("tab", { name: /^Leave requests/ }).click();
   const drawer = await newRequest(partner, { employee: "Neha Sharma · Sales", from: trip });
-  await expect(drawer.getByLabel("Leave type").locator("option")).toHaveText(["Menstrual Leave"]);
+  await expect(drawer.getByLabel("Leave type").locator("option")).toHaveText(["Paid Leave", "Menstrual Leave"]);
   await drawer.getByRole("button", { name: "Cancel" }).click();
 
   // On again: back on her form, with the same balance.
   await partner.getByRole("tab", { name: "Leave types" }).click();
   await offer.click();
   await expect(partner.getByText("Casual Leave is on · employees can request it")).toBeVisible();
-  await expect(page.getByLabel("Leave type").locator("option")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveCount(3, { timeout: 30_000 });
   await expect(balances.getByRole("listitem", { name: "Casual Leave: 8 left" })).toBeVisible();
   await partnerContext.close();
+});
+
+test("Paid Leave: held while pending, deducted on approval, untouched by a rejection, and back on a cancel", async ({ page, browser, baseURL }) => {
+  // Two days are approved, then one more is approved and cancelled: that needs four months credited (April onwards).
+  test.skip(credited < 4, "Needs at least 4 months of Paid Leave credited");
+  test.setTimeout(240_000);
+  await signIn(page, E2E.employee.email, E2E.employee.password);
+  await page.goto("/leaves");
+  const cards = page.getByRole("region", { name: "Your Paid Leave" });
+  const card = (k: string, v: number | string) => cards.getByRole("group", { name: `${k}: ${v}`, exact: true });
+  const history = page.getByRole("list", { name: "Your leave requests" });
+  const mine = (iso: string) => history.getByRole("listitem").filter({ hasText: on(iso) });
+  const from = page.getByLabel("From");
+  const to = page.getByLabel("To", { exact: true });
+  // After each request the form goes back to today, so both dates are set every time.
+  const dates = async (first: string, last = first) => {
+    await from.fill(first);
+    await to.fill(last);
+  };
+  // Neha's Casual Leave trip from the last test is still waiting.
+  await expect(card("Available leaves", credited)).toBeVisible();
+  await expect(card("Pending requests", 1)).toBeVisible();
+
+  // She picks the first day from the calendar: the month view, then the day.
+  const p1 = addDays(monday, 56);
+  const p2 = addDays(monday, 57);
+  const p1Month = `${MONTH_NAMES[Number(p1.slice(5, 7)) - 1]} ${year}`;
+  await expect(page.getByLabel("Leave type").locator("option:checked")).toHaveText("Paid Leave");
+  await from.click();
+  const picker = page.getByRole("dialog", { name: "Choose a date" });
+  await expect(picker.getByRole("grid", { name: monthName })).toBeVisible();
+  await expect(picker.locator('[aria-current="date"]')).toHaveAccessibleName(longDay(today()));
+  await picker.getByRole("button", { name: monthName, exact: true }).click();
+  await expect(picker.getByRole("group", { name: `Months of ${year}` }).getByRole("button")).toHaveCount(12);
+  await picker.getByRole("button", { name: p1Month, exact: true }).click();
+  await expect(picker.getByRole("grid", { name: p1Month })).toBeVisible();
+  await picker.getByRole("button", { name: longDay(p1), exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(from).toHaveValue(fmt(p1));
+  // The last day is typed the Indian way (day first), and shown as a date once she moves on.
+  await to.fill(`${Number(p2.slice(8))}/${Number(p2.slice(5, 7))}/${year}`);
+  await to.press("Tab");
+  await expect(to).toHaveValue(fmt(p2));
+  // Its calendar won't go before the first day.
+  await to.click();
+  await expect(picker.getByRole("button", { name: longDay(addDays(p1, -1)), exact: true })).toBeDisabled();
+  await expect(picker.getByRole("gridcell", { selected: true })).toHaveText(String(Number(p2.slice(8))));
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(to).toBeFocused();
+  await expect(page.getByText("2 days, Sundays and holidays excluded.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText(/^Paid Leave requested · emailed to \d+ approvers?$/)).toBeVisible();
+  // Held, not deducted: the balance stays until an approver decides.
+  await expect(card("Pending requests", 2)).toContainText("4 days waiting for approval");
+  await expect(card("Available leaves", credited)).toContainText("2 days on hold for pending requests");
+  expect(await mailText(E2E.partner.email, "Leave request: Neha Sharma · Paid Leave", `Dates: ${fmt(p1)}`)).toContain(
+    `Balance: ${credited} days of Paid Leave available (${credited} credited so far this year), before this request`,
+  );
+
+  // Arjun approves it.
+  const partnerContext = await browser.newContext();
+  const partner = await partnerContext.newPage();
+  await skipIntro(partner, baseURL!);
+  await signIn(partner, E2E.partner.email, E2E.partner.password);
+  await openLeave(partner);
+  const pending = (iso: string) => partner.getByRole("article", { name: "Neha Sharma, Paid Leave, Pending" }).filter({ hasText: on(iso) });
+  const approve = partner.getByRole("dialog", { name: "Approve leave request" });
+  await pending(p1).getByRole("button", { name: "Approve Neha Sharma's Paid Leave" }).click();
+  await expect(approve).toContainText(`After approval: ${credited - 2} days of Paid Leave available (${credited} credited so far this year)`);
+  await approve.getByRole("button", { name: "Approve leave" }).click();
+  await expect(partner.getByText("Leave approved · Neha Sharma has been emailed")).toBeVisible();
+  // Neha's cards follow without a reload: 2 days taken, and they come out of what was carried forward.
+  await expect(card("Available leaves", credited - 2)).toBeVisible({ timeout: 30_000 });
+  await expect(card("Leaves taken", 2)).toBeVisible();
+  await expect(card("Carried forward", credited - 3)).toBeVisible();
+  await expect(card("Pending requests", 1)).toBeVisible();
+  expect(await mailText(E2E.employee.email, "Leave approved: Paid Leave", fmt(p1))).toContain(`Balance: ${credited - 2} days of Paid Leave available (${credited} credited so far this year).`);
+  // Leave that has begun (here, ended) can't be cancelled by the employee.
+  await expect(mine(p1)).toContainText("Approved by Arjun Rao");
+  await expect(mine(p1).getByRole("button", { name: /^Cancel/ })).toHaveCount(0);
+
+  // A rejected request takes nothing. This one is typed as "Mar 9, 2026".
+  const p3 = addDays(monday, 63);
+  await dates(`${MONTHS[Number(p3.slice(5, 7)) - 1]} ${Number(p3.slice(8))}, ${year}`, p3);
+  await to.press("Tab");
+  await expect(from).toHaveValue(fmt(p3));
+  await expect(to).toHaveValue(fmt(p3));
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(mine(p3)).toContainText("Pending");
+  await partner.reload();
+  await pending(p3).getByRole("button", { name: "Reject Neha Sharma's Paid Leave" }).click();
+  await partner.getByRole("dialog", { name: "Reject leave request" }).getByRole("button", { name: "Reject request" }).click();
+  await expect(partner.getByText("Leave rejected · Neha Sharma has been emailed")).toBeVisible();
+  await expect(mine(p3)).toContainText("Rejected by Arjun Rao", { timeout: 30_000 });
+  await expect(card("Available leaves", credited - 2)).toContainText(`Paid Leave · use by 31 Dec ${year}`);
+  await expect(card("Pending requests", 1)).toBeVisible();
+
+  // A request still waiting can be cancelled: nothing was deducted, and it leaves Arjun's list. An approval Arjun had
+  // open when she cancelled doesn't go through.
+  const p4 = addDays(monday, 70);
+  await dates(p4);
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(mine(p4)).toContainText("Pending");
+  await partner.reload();
+  await pending(p4).getByRole("button", { name: "Approve Neha Sharma's Paid Leave" }).click();
+  await expect(approve).toBeVisible();
+  await mine(p4).getByRole("button", { name: `Cancel Paid Leave on ${fmt(p4)}` }).click();
+  const confirmCancel = page.getByRole("dialog", { name: "Cancel this request?" });
+  await expect(confirmCancel).toContainText("nothing was deducted");
+  await confirmCancel.getByRole("button", { name: "Cancel request" }).click();
+  await expect(page.getByText(/^Paid Leave cancelled · emailed to \d+ approvers?$/)).toBeVisible();
+  await expect(mine(p4)).toContainText("Cancelled");
+  await expect(card("Available leaves", credited - 2)).toBeVisible();
+  await approve.getByRole("button", { name: "Approve leave" }).click();
+  await expect(partner.getByText("Neha Sharma cancelled this request, so there's nothing to decide")).toBeVisible();
+  expect(await mailText(E2E.partner.email, "Leave cancelled: Neha Sharma · Paid Leave", fmt(p4))).toContain("It was waiting for approval, so there's nothing to decide now.");
+
+  // Approved leave that hasn't begun can be cancelled too, and the day goes back into her balance.
+  let future = addDays(today(), 2);
+  while (isSunday(future)) future = addDays(future, 1);
+  if (future.slice(0, 4) === year) {
+    await dates(future);
+    await page.getByRole("button", { name: "Submit leave request" }).click();
+    await expect(mine(future)).toContainText("Pending");
+    await partner.reload();
+    await pending(future).getByRole("button", { name: "Approve Neha Sharma's Paid Leave" }).click();
+    await approve.getByRole("button", { name: "Approve leave" }).click();
+    await expect(partner.getByText("Leave approved · Neha Sharma has been emailed")).toBeVisible();
+    await expect(card("Available leaves", credited - 3)).toBeVisible({ timeout: 30_000 });
+    await mine(future).getByRole("button", { name: `Cancel Paid Leave on ${fmt(future)}` }).click();
+    await page.getByRole("dialog", { name: "Cancel this leave?" }).getByRole("button", { name: "Cancel leave" }).click();
+    await expect(page.getByText(/^Paid Leave cancelled · 1 day back in your balance · emailed to \d+ approvers?$/)).toBeVisible();
+    await expect(card("Available leaves", credited - 2)).toBeVisible();
+    await expect(card("Leaves taken", 2)).toBeVisible();
+    const told = await mailText(E2E.partner.email, "Leave cancelled: Neha Sharma · Paid Leave", fmt(future));
+    expect(told).toContain("It was approved by Arjun Rao; the 1 day goes back into their balance.");
+    expect(told).toContain(`Balance: ${credited - 2} days of Paid Leave available (${credited} credited so far this year).`);
+  }
+  // Arjun sees what was cancelled, and by whom.
+  await partner.reload();
+  await partner.getByRole("radio", { name: /^Cancelled · \d+$/ }).click();
+  await expect(partner.getByRole("article", { name: "Neha Sharma, Paid Leave, Cancelled" }).filter({ hasText: on(p4) })).toContainText("Cancelled by Neha Sharma");
+  await partnerContext.close();
+
+  // More than she has can't be asked for: 12 working days (a Sunday in between).
+  await dates(addDays(monday, 77), addDays(monday, 89));
+  await expect(page.getByText("12 days, Sundays and holidays excluded.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit leave request" }).click();
+  await expect(page.getByText(`Only ${credited - 2} days of Paid Leave left`)).toBeVisible();
+});
+
+test("Paid Leave is credited by a nightly job: each month once, from the month someone joined, and last year's lapses", async ({ page }) => {
+  const url = testDatabaseUrl();
+  test.skip(!url, "Needs the e2e database");
+  const db = new pg.Client({ connectionString: url! });
+  await db.connect();
+  const { PgBoss } = await import("pg-boss");
+  const boss = new PgBoss({ connectionString: url!, schema: "pgboss", supervise: false, schedule: false, migrate: false });
+  await boss.start();
+  // Vinod (an employee no other spec uses) joined in 2021.
+  const vinod = (await db.query<{ id: string; joined: string }>("SELECT id, to_char(date_of_joining, 'YYYY-MM-DD') AS joined FROM users WHERE email = 'vinod@patmichaels.in'")).rows[0]!;
+  const paid = (await db.query<{ id: string }>("SELECT id FROM leave_types WHERE code = 'PAID'")).rows[0]!.id;
+  const months = async () => (await db.query<{ month: string }>("SELECT month FROM leave_credits WHERE user_id = $1 AND type_id = $2 ORDER BY month", [vinod.id, paid])).rows.map((r) => r.month);
+  const monthsFrom = (first: number) => Array.from({ length: credited - first + 1 }, (_, i) => `${year}-${String(first + i).padStart(2, "0")}`);
+  /** Sends the job the nightly schedule sends, and waits for the worker to finish it. */
+  const runJob = async () => {
+    const id = await boss.send("leave-credit", {});
+    await expect.poll(async () => (await db.query<{ state: string }>("SELECT state FROM pgboss.job WHERE id = $1", [id])).rows[0]?.state, { timeout: 30_000 }).toBe("completed");
+  };
+  try {
+    // Every night at 00:05 India time (and once whenever the worker starts).
+    expect((await db.query("SELECT cron, timezone FROM pgboss.schedule WHERE name = 'leave-credit'")).rows).toEqual([{ cron: "5 0 * * *", timezone: "Asia/Kolkata" }]);
+
+    // A missed month is credited by the next run, and the run is in the audit log.
+    await db.query("DELETE FROM leave_credits WHERE user_id = $1 AND month IN ($2, $3)", [vinod.id, `${year}-01`, month]);
+    const before = new Date();
+    await runJob();
+    expect(await months()).toEqual(monthsFrom(1));
+    const audit = (await db.query<{ text: string }>("SELECT text FROM audit_logs WHERE module = 'Leave' AND created_at >= $1 AND text LIKE 'Paid Leave credited for %'", [before])).rows.map((r) => r.text);
+    expect(audit).toEqual([expect.stringMatching(/^Paid Leave credited for .+: 2 days for 1 person/)]);
+
+    // Runs that overlap never credit a month twice: one row per person and month, enforced by the database too.
+    await Promise.all([runJob(), runJob(), runJob()]);
+    expect((await db.query("SELECT user_id, month FROM leave_credits GROUP BY user_id, type_id, month HAVING count(*) > 1")).rows).toEqual([]);
+    expect(await months()).toEqual(monthsFrom(1));
+    await expect(db.query("INSERT INTO leave_credits (id, user_id, type_id, month, days) VALUES (gen_random_uuid(), $1, $2, $3, 1)", [vinod.id, paid, month])).rejects.toMatchObject({ code: "23505" });
+
+    // Someone who joined this year is credited from the month they joined; someone joining later, not yet.
+    if (credited >= 2) {
+      await db.query("UPDATE users SET date_of_joining = $2 WHERE id = $1", [vinod.id, `${year}-${String(credited - 1).padStart(2, "0")}-20`]);
+      await db.query("DELETE FROM leave_credits WHERE user_id = $1", [vinod.id]);
+      await runJob();
+      expect(await months()).toEqual(monthsFrom(credited - 1));
+    }
+    await db.query("UPDATE users SET date_of_joining = $2 WHERE id = $1", [vinod.id, `${Number(year) + 1}-01-05`]);
+    await db.query("DELETE FROM leave_credits WHERE user_id = $1", [vinod.id]);
+    await runJob();
+    expect(await months()).toEqual([]);
+  } finally {
+    await db.query("UPDATE users SET date_of_joining = $2 WHERE id = $1", [vinod.id, vinod.joined]);
+    await runJob().catch(() => {});
+    await boss.stop({ graceful: false });
+  }
+  try {
+    expect(await months()).toEqual(monthsFrom(1));
+    // Last year's unused Paid Leave lapsed on 31 December: it isn't in this year's balance.
+    await db.query("INSERT INTO leave_credits (id, user_id, type_id, month, days) VALUES (gen_random_uuid(), $1, $3, $2 || '-11', 1), (gen_random_uuid(), $1, $3, $2 || '-12', 1)", [
+      vinod.id,
+      String(Number(year) - 1),
+      paid,
+    ]);
+  } finally {
+    await db.end();
+  }
+  await signIn(page, "vinod@patmichaels.in", E2E.employee.password);
+  await page.goto("/leaves");
+  const cards = page.getByRole("region", { name: "Your Paid Leave" });
+  await expect(cards.getByRole("group", { name: `Available leaves: ${credited}`, exact: true })).toBeVisible();
+  await expect(cards.getByRole("group", { name: `Carried forward: ${credited - 1}`, exact: true })).toBeVisible();
+  // Paid Leave is everyone's, whatever their gender: Vinod's isn't set, and it's still offered (Menstrual Leave isn't).
+  await expect(page.getByLabel("Leave type").locator("option")).toHaveText(["Paid Leave", "Casual Leave"]);
 });
 
 test("an email that can't be delivered is reported to whoever it was sent for", async ({ page }) => {

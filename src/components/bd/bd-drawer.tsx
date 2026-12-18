@@ -8,6 +8,7 @@ import type { BdRowDto } from "@/server/services/bd";
 import type { UserOption } from "@/server/services/wip";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Presence } from "../ui/motion";
@@ -110,7 +111,7 @@ function BdDrawerForm({ open, row, users, me, today, canSeeContacts, onClose, on
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Date</span>
-          <input type="date" value={f.meetingDate} onChange={(e) => set("meetingDate", e.target.value)} className={FIELD} />
+          <DateField value={f.meetingDate} onChange={(v) => set("meetingDate", v)} className={FIELD} clearable />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Tenant name</span>

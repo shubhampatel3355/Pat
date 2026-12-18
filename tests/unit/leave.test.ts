@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backOn, csvCell, LeaveBook, leaveDays, type LeaveSpan, type LeaveTypeRule, parseIcsHolidays, requestProblem, toCsv } from "@/lib/leave";
+import { backOn, canCancel, csvCell, dueCredits, type LeaveCredit, LeaveBook, leaveDays, type LeaveSpan, type LeaveTypeRule, parseIcsHolidays, requestProblem, toCsv } from "@/lib/leave";
 
 // 11 Dec 2026 is a Friday; 13 Dec and 20 Dec are Sundays; 25 Dec is a holiday below.
 const TODAY = "2026-12-11";
@@ -132,6 +132,83 @@ describe("an employee applying for their own leave", () => {
     expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-15" }, book(), "self")).toBe("Menstrual Leave is taken one day at a time");
     expect(requestProblem({ ...mens, from: "2026-11-30", to: "2026-11-30" }, book(), "self")).toBe("Menstrual Leave lapses at month end. Pick a date in December 2026");
     expect(requestProblem({ ...mens, from: "2026-12-14", to: "2026-12-14" }, book([span("neha", "mens", "2026-12-03", "2026-12-03")]), "self")).toBe("Menstrual Leave for December is already taken");
+  });
+});
+
+describe("Paid Leave", () => {
+  const paid: LeaveTypeRule = { id: "paid", code: "PAID", name: "Paid Leave", quota: 12, credit: 1, carry: false, gender: null, sinceYear: 2026, active: true };
+  const months = (credits: LeaveCredit[], userId: string) => credits.filter((c) => c.userId === userId).map((c) => c.month);
+
+  it("is credited one day a month for everyone, from January (or the month they joined) to this month", () => {
+    const due = dueCredits(
+      [
+        { id: "neha", joinedOn: null },
+        { id: "karthik", joinedOn: "2019-06-03" },
+        { id: "new", joinedOn: "2026-09-15" },
+        { id: "later", joinedOn: "2026-12-20" },
+      ],
+      paid,
+      TODAY,
+    );
+    expect(months(due, "neha")).toEqual(["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+    expect(months(due, "karthik")).toHaveLength(12);
+    // Joined in September: September to December. Not joined yet: nothing.
+    expect(months(due, "new")).toEqual(["2026-09", "2026-10", "2026-11", "2026-12"]);
+    expect(months(due, "later")).toEqual([]);
+    expect(due.every((c) => c.days === 1 && c.typeId === "paid")).toBe(true);
+  });
+
+  it("starts again in January: only that month's credit is due, and last year's don't count", () => {
+    expect(months(dueCredits([{ id: "neha", joinedOn: null }], paid, "2027-01-01"), "neha")).toEqual(["2027-01"]);
+    const credits: LeaveCredit[] = [
+      ...Array.from({ length: 12 }, (_, i) => ({ userId: "neha", typeId: "paid", month: `2026-${String(i + 1).padStart(2, "0")}`, days: 1 })),
+      { userId: "neha", typeId: "paid", month: "2027-01", days: 1 },
+    ];
+    // 2026 ended with 8 unused (4 taken); on 1 Jan 2027 they lapse and the year starts from 1.
+    const spans = [span("neha", "paid", "2026-03-02", "2026-03-05")];
+    const dec = new LeaveBook(spans, HOLIDAYS, "2026-12-31", credits);
+    expect(dec.balance(paid, "neha")).toEqual({ left: 8, of: 12, unit: "this year" });
+    const jan = new LeaveBook(spans, HOLIDAYS, "2027-01-04", credits);
+    expect(jan.balance(paid, "neha")).toEqual({ left: 1, of: 1, unit: "this year" });
+    expect(jan.paidSummary(paid, "neha")).toEqual({ available: 1, held: 0, carried: 0, taken: 0, credited: 1, thisMonth: 1, quota: 12 });
+  });
+
+  it("never credits more than the annual quota", () => {
+    expect(dueCredits([{ id: "neha", joinedOn: null }], { ...paid, quota: 5 }, TODAY)).toHaveLength(5);
+  });
+
+  it("carries unused days from month to month; this month's credit is the last to be used", () => {
+    // Credited Jan–Dec (12); 3 days approved in March and 1 pending in December.
+    const credits = dueCredits([{ id: "neha", joinedOn: null }], paid, TODAY);
+    const b = new LeaveBook([span("neha", "paid", "2026-03-02", "2026-03-04"), span("neha", "paid", "2026-12-14", "2026-12-14", "PENDING")], HOLIDAYS, TODAY, credits);
+    expect(b.paidSummary(paid, "neha")).toEqual({ available: 9, held: 1, carried: 8, taken: 3, credited: 12, thisMonth: 1, quota: 12 });
+    expect(b.available(paid, "neha")).toEqual({ left: 8, of: 12, held: 1, unit: "this year" });
+  });
+
+  it("can only be taken up to what's been credited so far", () => {
+    // Joined in October: 3 days credited by 11 December.
+    const credits = dueCredits([{ id: "neha", joinedOn: "2026-10-01" }], paid, TODAY);
+    const b = new LeaveBook([], HOLIDAYS, TODAY, credits);
+    expect(requestProblem({ employee: neha, type: paid, from: "2026-12-14", to: "2026-12-17", reason: "" }, b, "self")).toBe("Only 3 days of Paid Leave left");
+    expect(requestProblem({ employee: karthik, type: paid, from: "2026-12-14", to: "2026-12-14", reason: "" }, new LeaveBook([], HOLIDAYS, TODAY, dueCredits([{ id: "karthik", joinedOn: null }], paid, TODAY)), "self")).toBeNull();
+  });
+
+  it("only goes down on approval: rejected and cancelled requests count for nothing and free their dates", () => {
+    const credits = dueCredits([{ id: "neha", joinedOn: null }], paid, TODAY);
+    const b = new LeaveBook([span("neha", "paid", "2026-12-14", "2026-12-15", "REJECTED"), span("neha", "paid", "2026-12-16", "2026-12-17", "CANCELLED")], HOLIDAYS, TODAY, credits);
+    expect(b.balance(paid, "neha").left).toBe(12);
+    expect(b.available(paid, "neha").held).toBe(0);
+    expect(requestProblem({ employee: neha, type: paid, from: "2026-12-14", to: "2026-12-17", reason: "" }, b, "self")).toBeNull();
+  });
+});
+
+describe("cancelling", () => {
+  it("is possible while a request is pending, or before approved leave begins", () => {
+    expect(canCancel({ status: "PENDING", from: "2026-12-01" }, TODAY)).toBe(true);
+    expect(canCancel({ status: "APPROVED", from: "2026-12-14" }, TODAY)).toBe(true);
+    expect(canCancel({ status: "APPROVED", from: TODAY }, TODAY)).toBe(false);
+    expect(canCancel({ status: "REJECTED", from: "2026-12-14" }, TODAY)).toBe(false);
+    expect(canCancel({ status: "CANCELLED", from: "2026-12-14" }, TODAY)).toBe(false);
   });
 });
 

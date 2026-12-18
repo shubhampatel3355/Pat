@@ -33,7 +33,7 @@ export function useLeaveModel(data: LeaveData, me: string): LeaveModel {
     const holidays = new Set(data.holidays.map((h) => h.date));
     const holidayName = new Map(data.holidays.map((h) => [h.date, h.name]));
     const span = new Map<string, LeaveSpan>(data.requests.map((r) => [r.id, { id: r.id, userId: r.userId, typeId: r.typeId, from: r.from, to: r.to, status: r.status }]));
-    const book = new LeaveBook([...span.values()], holidays, data.today);
+    const book = new LeaveBook([...span.values()], holidays, data.today, data.credits);
     const approved = data.requests.filter((r) => r.status === "APPROVED");
     const daysOf = (r: LeaveRequestDto) => book.daysOf(span.get(r.id)!);
     const monday = mondayOf(data.today);
@@ -61,5 +61,6 @@ export const uniquePeople = (rows: { userId: string }[]) => [...new Set(rows.map
 export function decisionLine(r: Pick<LeaveRequestDto, "status" | "decidedBy" | "decidedAt" | "appliedOn">, label: string): string {
   if (r.status === "PENDING") return `Applied ${formatDate(r.appliedOn)} · waiting for an approver`;
   if (r.status === "APPROVED" && !r.decidedBy) return "Approved automatically";
+  if (r.status === "CANCELLED") return `Cancelled${r.decidedAt ? ` · ${r.decidedAt}` : ""}`;
   return `${label} by ${r.decidedBy ?? "—"}${r.decidedAt ? ` · ${r.decidedAt}` : ""}`;
 }

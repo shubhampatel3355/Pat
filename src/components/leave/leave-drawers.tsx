@@ -6,6 +6,7 @@ import { createLeaveRequestAction, setLeaveProfileAction } from "@/server/action
 import type { LeaveEmployeeDto, LeaveTypeDto } from "@/server/services/leave";
 import { Avatar, StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Drawer } from "../ui/overlay";
@@ -127,11 +128,9 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>From</span>
-          <input
-            type="date"
+          <DateField
             value={form.from}
-            onChange={(ev) => {
-              const from = ev.target.value;
+            onChange={(from) => {
               setError(null);
               setForm((f) => ({ ...f, from, to: f.to < from || menstrual ? from : f.to }));
             }}
@@ -140,7 +139,7 @@ export function NewRequestDrawer({ open, m, onClose, onCreated }: { open: boolea
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>To</span>
-          <input type="date" value={form.to} min={form.from} disabled={menstrual} onChange={(ev) => set("to", ev.target.value)} className={`${FIELD} disabled:opacity-60`} />
+          <DateField value={form.to} min={form.from} disabled={menstrual} onChange={(v) => set("to", v)} className={FIELD} />
         </label>
       </div>
       <div className="flex flex-col gap-0.5 rounded-[14px] bg-primary-tint px-3 py-2.5 text-[13px]">

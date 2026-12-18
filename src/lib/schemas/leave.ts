@@ -19,6 +19,9 @@ export const leaveDecisionInputSchema = z.object({
   remarks: text(300),
 });
 
+/** An employee cancels their own request (pending, or approved leave that hasn't begun). */
+export const cancelLeaveInputSchema = z.object({ id: z.uuid() });
+
 /** Turn a leave type off (no new requests) or on again. */
 export const leaveTypeActiveInputSchema = z.object({ id: z.uuid(), active: z.boolean() });
 

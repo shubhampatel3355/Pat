@@ -10,6 +10,7 @@ import type { FollowUpDto, LeadOption } from "@/server/services/tasks";
 import type { UserOption } from "@/server/services/wip";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { DateField, TimeField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Modal } from "../ui/overlay";
 import { ChoiceChips } from "../ui/segmented";
@@ -128,11 +129,11 @@ export function FollowUpModal({
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Date</span>
-          <input type="date" value={f.dueDate} onChange={(e) => set("dueDate", e.target.value)} className={FIELD} />
+          <DateField value={f.dueDate} onChange={(v) => set("dueDate", v)} className={FIELD} />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Time</span>
-          <input type="time" value={f.dueTime} onChange={(e) => set("dueTime", e.target.value)} className={FIELD} />
+          <TimeField value={f.dueTime} onChange={(v) => set("dueTime", v)} className={FIELD} />
         </label>
       </div>
       <FormError message={error} />

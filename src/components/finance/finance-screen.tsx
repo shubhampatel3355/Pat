@@ -11,6 +11,7 @@ import { addLedgerEntryAction, voidLedgerEntryAction } from "@/server/actions/fi
 import { RupeeInput } from "../ui/amount-input";
 import { EmptyState, StatusPill } from "../ui/bits";
 import { Button, IconButton } from "../ui/button";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Presence } from "../ui/motion";
@@ -298,7 +299,7 @@ function EntryModal({ initialType, today, onClose }: { initialType: EntryType; t
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Date</span>
-          <input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} className={FIELD} />
+          <DateField max={today} value={date} onChange={setDate} className={FIELD} />
         </label>
       </div>
       <div className="flex flex-col gap-1.5">

@@ -4,6 +4,7 @@ import { useOptimistic, useRef, useState, useTransition } from "react";
 import { dateToBucket, DUE_BUCKETS, DUE_LABEL, whenLabel, bucketToDate, type DueBucket } from "@/lib/todo";
 import { createTodoAction, deleteTodoAction, updateTodoAction } from "@/server/actions/todo";
 import type { TodoDto } from "@/server/services/dashboard";
+import { TimeField } from "../ui/date-time-field";
 import { CheckGlyph } from "../ui/icon";
 import { useToast } from "../ui/toast";
 
@@ -24,6 +25,8 @@ function reducer(list: TodoDto[], c: Change): TodoDto[] {
 }
 
 const pill = "h-7 rounded-pill border-0 bg-chip-3 px-2 text-[11px] outline-none";
+/** The time pill is as wide as "12:30 pm". */
+const TIME_PILL = "relative w-[72px] flex-none";
 
 export function TodoCard({ todos, today }: { todos: TodoDto[]; today: string }) {
   const { show } = useToast();
@@ -138,7 +141,7 @@ export function TodoCard({ todos, today }: { todos: TodoDto[]; today: string }) 
               </option>
             ))}
           </select>
-          <input type="time" aria-label="Time" value={time} onChange={(e) => setTime(e.target.value)} className={pill} disabled={due === "NONE"} />
+          <TimeField aria-label="Time" value={time} onChange={setTime} className={`${pill} w-full`} wrapperClassName={TIME_PILL} icon={false} placeholder="Time" disabled={due === "NONE"} />
           <button type="button" aria-pressed={star} onClick={() => setStar((s) => !s)} className="hit-44 h-7 rounded-pill border-0 px-2.5 text-[11px]" style={{ background: star ? "var(--color-primary)" : "var(--color-chip-3)", color: star ? "#fff" : "var(--color-ink)" }}>
             ★ Important
           </button>
@@ -226,13 +229,16 @@ export function TodoCard({ todos, today }: { todos: TodoDto[]; today: string }) 
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="time"
+                    <TimeField
                       aria-label="Time"
                       value={t.dueTime ?? ""}
                       disabled={!t.dueDate}
-                      onChange={(e) => patch(t, { time: e.target.value || null }, { dueTime: e.target.value || null })}
-                      className={pill}
+                      onChange={(v) => patch(t, { time: v || null }, { dueTime: v || null })}
+                      className={`${pill} w-full`}
+                      wrapperClassName={TIME_PILL}
+                      icon={false}
+                      placeholder="Time"
+                      clearable
                     />
                   </div>
                   <NoteField todo={t} onSave={(note) => patch(t, { note }, { note })} />

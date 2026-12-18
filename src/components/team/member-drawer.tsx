@@ -10,6 +10,7 @@ import type { MemberDto } from "@/server/services/team";
 import { Dropzone } from "../files/dropzone";
 import { AmountInput } from "../ui/amount-input";
 import { Button } from "../ui/button";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Presence } from "../ui/motion";
 import { Drawer } from "../ui/overlay";
@@ -158,7 +159,7 @@ function MemberForm({ open, member, partners, canSeeCtc, canMakeOwner, canUpload
       <div className="grid grid-cols-2 gap-2">
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Date of joining</span>
-          <input type="date" value={doj} onChange={(e) => setDoj(e.target.value)} className={FIELD} />
+          <DateField value={doj} onChange={setDoj} className={FIELD} clearable />
         </label>
         {canSeeCtc && (
           <label className="flex flex-col gap-1.5">

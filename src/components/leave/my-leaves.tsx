@@ -1,17 +1,22 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
-import { dayWord, fmtDays, formatRange, isMenstrual, LEAVE_STATUS, LeaveBook, leaveDays, MONTH_NAMES, requestProblem } from "@/lib/leave";
-import { applyForLeaveAction } from "@/server/actions/leave";
-import type { MyLeaveData } from "@/server/services/leave";
+import { canCancel, dayWord, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_STATUS, LeaveBook, leaveDays, MONTH_NAMES, requestProblem } from "@/lib/leave";
+import { MONTHS_SHORT } from "@/lib/date-input";
+import { applyForLeaveAction, cancelLeaveAction } from "@/server/actions/leave";
+import type { LeaveRequestDto, MyLeaveData } from "@/server/services/leave";
 import { useLive, useRefreshOnChange } from "../shell/live";
-import { EmptyState, StatusPill } from "../ui/bits";
+import { StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
+import { DateField } from "../ui/date-time-field";
 import { FormError, LABEL } from "../ui/field";
 import { Icon } from "../ui/icon";
+import { Modal } from "../ui/overlay";
 import { Page, PageHeader } from "../ui/page";
 import { useAction } from "../ui/toast";
+import { SoftButton } from "./leave-requests";
 import { decisionLine } from "./model";
+import { type SummaryCard, SummaryCards } from "./summary-cards";
 
 const PANEL = "flex min-w-0 flex-col rounded-[24px] bg-surface p-4 shadow-lifted";
 const INPUT = "h-11 w-full min-w-0 rounded-[14px] border-0 bg-field px-3 text-sm shadow-inset outline-none transition-shadow focus:shadow-focus disabled:opacity-60";
@@ -23,19 +28,27 @@ interface Form {
   reason: string;
 }
 
-/** Prototype "Leaves" (Employee View): balances, applying for leave and the history of your own requests. */
+/**
+ * Prototype "Leaves" (Employee View): a Paid Leave summary, the other balances, applying for leave and the history of
+ * your own requests (which you can cancel while they're pending, or before approved leave begins).
+ */
 export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   const { me, today } = data;
   const holidays = useMemo(() => new Set(data.holidays.map((h) => h.date)), [data.holidays]);
   const book = useMemo(
-    () => new LeaveBook(data.requests.map((r) => ({ id: r.id, userId: r.userId, typeId: r.typeId, from: r.from, to: r.to, status: r.status })), holidays, today),
-    [data.requests, holidays, today],
+    () => new LeaveBook(data.requests.map((r) => ({ id: r.id, userId: r.userId, typeId: r.typeId, from: r.from, to: r.to, status: r.status })), holidays, today, data.credits),
+    [data.requests, data.credits, holidays, today],
   );
   const types = useMemo(() => new Map(data.types.map((t) => [t.id, t])), [data.types]);
-  // As in the design, Menstrual Leave comes after the leave everyone has.
+  // Paid Leave first, then the rest, with Menstrual Leave last (as in the design).
   const offered = data.types.filter((t) => t.open).sort((a, b) => Number(isMenstrual(a)) - Number(isMenstrual(b)));
+  const paid = data.types.find(isPaidLeave);
+  const others = offered.filter((t) => !isPaidLeave(t));
   const year = String(book.year);
-  const monthName = `${MONTH_NAMES[Number(book.month.slice(5)) - 1]} ${year}`;
+  const monthNo = Number(book.month.slice(5));
+  const monthName = `${MONTH_NAMES[monthNo - 1]} ${year}`;
+  const [cancelling, setCancelling] = useState<LeaveRequestDto | null>(null);
+  const cancel = useAction(cancelLeaveAction, { onSuccess: () => setCancelling(null), onError: () => setCancelling(null) });
 
   const blank = (type = (offered.find((t) => !isMenstrual(t)) ?? offered[0])?.id ?? ""): Form => ({ type, from: today, to: today, reason: "" });
   const [form, setForm] = useState<Form>(() => blank());
@@ -63,20 +76,39 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
   };
 
   const history = [...data.requests].sort((a, b) => b.from.localeCompare(a.from) || b.createdAt.localeCompare(a.createdAt));
+  const pending = data.requests.filter((r) => r.status === "PENDING");
+  const pendingDays = pending.reduce((n, r) => n + leaveDays(r.from, r.to, holidays).length, 0);
+
+  // Paid Leave at a glance: what's left, what's waiting, and how the year's credits have built up.
+  let summary: SummaryCard[] = [];
+  if (paid) {
+    const s = book.paidSummary(paid, me.id);
+    const other = book.taken(me.id, null, year) - s.taken;
+    summary = [
+      { k: "Available leaves", v: fmtDays(s.available), sub: s.held ? `${dayWord(s.held)} on hold for pending requests · use by 31 Dec ${year}` : `Paid Leave · use by 31 Dec ${year}`, blue: true },
+      { k: "Pending requests", v: String(pending.length), sub: pending.length ? `${dayWord(pendingDays)} waiting for approval` : "Nothing waiting for approval" },
+      { k: "Carried forward", v: fmtDays(s.carried), sub: monthNo === 1 ? "Last year's unused days lapsed on 31 Dec" : `Unused from ${monthNo === 2 ? "Jan" : `Jan – ${MONTHS_SHORT[monthNo - 2]}`} ${year}` },
+      { k: "Leaves taken", v: fmtDays(s.taken), sub: `Paid Leave in ${year}${other ? ` · plus ${dayWord(other)} of other leave` : ""}` },
+      { k: "Annual leave quota", v: fmtDays(s.quota), sub: `${dayWord(paid.credit)} credited on the 1st of each month` },
+      { k: "Monthly leave credit", v: fmtDays(s.thisMonth), sub: s.thisMonth ? `Credited for ${monthName}` : `Nothing credited for ${monthName}` },
+    ];
+  }
 
   return (
     <Page>
       <PageHeader title="Leaves" meta={`${me.name} · Calendar year ${year}`} />
 
-      {offered.length ? (
+      {summary.length > 0 && <SummaryCards label="Your Paid Leave" cards={summary} />}
+
+      {others.length > 0 && (
         <div role="list" aria-label="Leave balances" className="pm-stagger grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2">
-          {offered.map((type) => {
+          {others.map((type) => {
             // The balance only goes down once leave is approved; days waiting for a decision are shown beside it.
             const avail = book.available(type, me.id, book.month);
             const left = book.balance(type, me.id, book.month).left;
             const taken = book.taken(me.id, type.id, year);
-            const pending = avail.held ? ` · ${fmtDays(avail.held)} pending approval` : "";
-            const sub = isMenstrual(type) ? `this month · ${fmtDays(taken)} of ${fmtDays(type.quota)} taken this year${pending}` : `of ${fmtDays(avail.of)} days · ${fmtDays(taken)} taken${pending}`;
+            const pendingNote = avail.held ? ` · ${fmtDays(avail.held)} pending approval` : "";
+            const sub = isMenstrual(type) ? `this month · ${fmtDays(taken)} of ${fmtDays(type.quota)} taken this year${pendingNote}` : `of ${fmtDays(avail.of)} days · ${fmtDays(taken)} taken${pendingNote}`;
             const whole = isMenstrual(type) ? type.quota : avail.of;
             const share = (n: number) => `${Math.round(Math.min(1, whole ? n / whole : 0) * 100)}%`;
             const tag = isMenstrual(type) ? "Paid" : type.paid ? null : "Unpaid";
@@ -99,8 +131,6 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
             );
           })}
         </div>
-      ) : (
-        <EmptyState className="rounded-[20px] bg-card text-sm">No leave types are set up yet. Your approvers add them in Leave Management.</EmptyState>
       )}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] items-start gap-2">
@@ -120,22 +150,21 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
               }}
               className={`${INPUT} cursor-pointer`}
             >
-              {!offered.length && <option value="">No leave types yet</option>}
+              {!offered.length && <option value="">No leave types available to you</option>}
               {offered.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.name}
                 </option>
               ))}
             </select>
+            {!offered.length && <span className="text-[11px] text-muted">None of the leave types apply to you right now. Ask an approver if that looks wrong.</span>}
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex min-w-0 flex-col gap-1.5">
               <span className={LABEL}>From</span>
-              <input
-                type="date"
+              <DateField
                 value={form.from}
-                onChange={(ev) => {
-                  const from = ev.target.value;
+                onChange={(from) => {
                   setError(null);
                   setForm((f) => ({ ...f, from, to: !f.to || f.to < from || menstrual ? from : f.to }));
                 }}
@@ -144,7 +173,7 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
             </label>
             <label className="flex min-w-0 flex-col gap-1.5">
               <span className={LABEL}>To</span>
-              <input type="date" value={form.to} min={form.from} disabled={menstrual} onChange={(ev) => set("to", ev.target.value)} className={INPUT} />
+              <DateField value={form.to} min={form.from} disabled={menstrual} onChange={(v) => set("to", v)} className={INPUT} />
             </label>
           </div>
           {!menstrual && (
@@ -192,6 +221,11 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
                     </span>
                     <span className="text-[11px] text-muted">{decisionLine(r, st.label)}</span>
                     {r.remarks && <span className="break-words text-xs">Remarks: {r.remarks}</span>}
+                    {canCancel(r, today) && (
+                      <SoftButton tone="card" onClick={() => setCancelling(r)} aria-label={`Cancel ${type?.name ?? "leave"} on ${formatRange(r.from, r.to)}`} className="mt-0.5 h-7 self-start px-3 text-[11px]">
+                        {r.status === "PENDING" ? "Cancel request" : "Cancel leave"}
+                      </SoftButton>
+                    )}
                   </li>
                 );
               })}
@@ -201,6 +235,30 @@ export function MyLeavesScreen({ data }: { data: MyLeaveData }) {
           )}
         </section>
       </div>
+
+      <Modal
+        open={!!cancelling}
+        onClose={() => setCancelling(null)}
+        title={cancelling?.status === "APPROVED" ? "Cancel this leave?" : "Cancel this request?"}
+        subtitle={cancelling ? `${types.get(cancelling.typeId)?.name ?? "Leave"} · ${formatRange(cancelling.from, cancelling.to)} · ${dayWord(leaveDays(cancelling.from, cancelling.to, holidays).length)}` : undefined}
+        width={440}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCancelling(null)}>
+              Keep it
+            </Button>
+            <Button onClick={() => cancelling && void cancel.run({ id: cancelling.id })} loading={cancel.pending}>
+              {cancelling?.status === "APPROVED" ? "Cancel leave" : "Cancel request"}
+            </Button>
+          </>
+        }
+      >
+        <span className="text-[13px] leading-[19px]">
+          {cancelling?.status === "APPROVED"
+            ? "It was approved, so the days go back into your balance. Your approvers are emailed that you won't be away."
+            : "It's still waiting for approval, so nothing was deducted. Your approvers are emailed that there's nothing to decide."}
+        </span>
+      </Modal>
     </Page>
   );
 }

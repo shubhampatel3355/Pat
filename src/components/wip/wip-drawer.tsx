@@ -14,6 +14,7 @@ import { AmountInput } from "../ui/amount-input";
 import { Button } from "../ui/button";
 import { cn } from "../ui/cn";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Presence } from "../ui/motion";
 import { Drawer } from "../ui/overlay";
@@ -280,7 +281,7 @@ function WipDrawerForm({ open, onClose, row, users, me, defaultClosure, canInvoi
         <div className="grid grid-cols-2 gap-3">
           <label className={STACK}>
             <span className={LABEL}>Estimated closure date</span>
-            <input type="date" value={f.closureDate} onChange={(e) => set("closureDate", e.target.value)} className={FIELD} />
+            <DateField value={f.closureDate} onChange={(v) => set("closureDate", v)} className={FIELD} clearable />
           </label>
           <label className={STACK}>
             <span className={LABEL}>Remark</span>

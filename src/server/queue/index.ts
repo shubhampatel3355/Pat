@@ -8,6 +8,8 @@ export const QUEUES = {
   email: "email-send",
   reminder: "reminder-fire",
   maintenance: "maintenance",
+  /** Credits Paid Leave on the 1st of each month (runs nightly, so a missed night or a new joiner is caught up). */
+  leaveCredit: "leave-credit",
 } as const;
 
 export type AttachmentSpec =
@@ -43,6 +45,7 @@ interface Payloads {
   [QUEUES.email]: EmailJob;
   [QUEUES.reminder]: ReminderJob;
   [QUEUES.maintenance]: Record<string, never>;
+  [QUEUES.leaveCredit]: Record<string, never>;
 }
 
 let starting: Promise<PgBoss> | undefined;
@@ -69,6 +72,7 @@ export function getBoss(): Promise<PgBoss> {
       [QUEUES.email, { retryLimit: 6, retryDelay: 30, retryBackoff: true, expireInSeconds: 300 }],
       [QUEUES.reminder, { retryLimit: 3, retryDelay: 60, expireInSeconds: 120 }],
       [QUEUES.maintenance, { retryLimit: 1, expireInSeconds: 600 }],
+      [QUEUES.leaveCredit, { retryLimit: 5, retryDelay: 300, expireInSeconds: 600 }],
     ];
     for (const [name, options] of queues) {
       if (!(await boss.getQueue(name))) await boss.createQueue(name, options);

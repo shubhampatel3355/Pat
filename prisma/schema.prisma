@@ -84,6 +84,7 @@ model User {
   leaveRequests      LeaveRequest[]  @relation("LeaveRequestFor")
   leaveCreated       LeaveRequest[]  @relation("LeaveRequestCreatedBy")
   leaveDecided       LeaveRequest[]  @relation("LeaveRequestDecidedBy")
+  leaveCredits       LeaveCredit[]
 
   @@index([role, active])
   @@index([partnerId])
@@ -425,14 +426,17 @@ enum Gender {
   MALE
 }
 
+/// CANCELLED: withdrawn by the employee while pending, or before approved leave began. Never counted.
 enum LeaveStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
 }
 
 /// A kind of leave and how it accrues: `monthlyCredit` days each month, up to `annualQuota` a year.
-/// `code` marks the built-in Menstrual Leave (code "MENSTRUAL"), whose rules can't be changed.
+/// `code` marks the built-in types, whose rules can't be changed: Paid Leave ("PAID", for everyone, credited month by
+/// month in leave_credits) and Menstrual Leave ("MENSTRUAL").
 model LeaveType {
   id            String   @id @default(uuid(7)) @db.Uuid
   code          String?  @unique
@@ -450,8 +454,28 @@ model LeaveType {
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   requests LeaveRequest[]
+  credits  LeaveCredit[]
 
   @@map("leave_types")
+}
+
+/// Paid Leave credited to someone for a month ("YYYY-MM"), written on the 1st by the nightly leave-credit job (and
+/// caught up whenever leave is shown). One row per person, type and month, so a month can't be credited twice. A
+/// year's balance counts only that year's credits: unused days lapse on 31 December, and the rows stay as history.
+model LeaveCredit {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  typeId    String   @map("type_id") @db.Uuid
+  month     String   @db.Char(7)
+  days      Decimal  @db.Decimal(5, 1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type LeaveType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, typeId, month])
+  @@index([month])
+  @@map("leave_credits")
 }
 
 /// A request for leave, by an employee for themselves or by an approver for someone. Days exclude Sundays and holidays,

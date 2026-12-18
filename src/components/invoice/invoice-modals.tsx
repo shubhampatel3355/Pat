@@ -9,6 +9,7 @@ import { issueCreditNoteAction, recordPaymentAction, reversePaymentAction } from
 import type { InvoiceListRow } from "@/server/services/invoices";
 import { AmountInput, RupeeInput } from "../ui/amount-input";
 import { Button } from "../ui/button";
+import { DateField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Modal } from "../ui/overlay";
 import { ChoiceChips } from "../ui/segmented";
@@ -58,7 +59,7 @@ export function PaymentModal({ invoice, today, onClose }: { invoice: { id: strin
         </label>
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Date received</span>
-          <input type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} className={FIELD} />
+          <DateField max={today} value={date} onChange={setDate} className={FIELD} />
         </label>
       </div>
       <div className="flex flex-col gap-1.5">

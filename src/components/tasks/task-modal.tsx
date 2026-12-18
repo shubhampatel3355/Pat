@@ -10,7 +10,7 @@ import type { LeadOption, TaskDto } from "@/server/services/tasks";
 import type { UserOption } from "@/server/services/wip";
 import { Toggle } from "../ui/bits";
 import { Button } from "../ui/button";
-import { cn } from "../ui/cn";
+import { DateField, TimeField } from "../ui/date-time-field";
 import { FIELD, FormError, inputClass, LABEL } from "../ui/field";
 import { Modal } from "../ui/overlay";
 import { ChoiceChips } from "../ui/segmented";
@@ -99,15 +99,8 @@ export function TaskModal({
           onChange={(b) => setF((s) => ({ ...s, dueDate: b === "NONE" ? null : bucketToDate(b, today), dueTime: b === "NONE" ? null : (s.dueTime ?? DEFAULT_TASK_TIME) }))}
         />
         <div className="mt-1 grid grid-cols-2 gap-2">
-          <input type="date" aria-label="Due date" value={f.dueDate ?? ""} onChange={(e) => set("dueDate", e.target.value || null)} className={FIELD} />
-          <input
-            type="time"
-            aria-label="Due time"
-            value={f.dueTime ?? ""}
-            disabled={!f.dueDate}
-            onChange={(e) => set("dueTime", e.target.value || null)}
-            className={cn(FIELD, "disabled:cursor-not-allowed disabled:opacity-50")}
-          />
+          <DateField aria-label="Due date" value={f.dueDate ?? ""} onChange={(v) => set("dueDate", v || null)} className={FIELD} clearable />
+          <TimeField aria-label="Due time" value={f.dueTime ?? ""} disabled={!f.dueDate} onChange={(v) => set("dueTime", v || null)} className={FIELD} />
         </div>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3">

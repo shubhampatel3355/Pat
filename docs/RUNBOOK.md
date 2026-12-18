@@ -40,9 +40,25 @@ the database are run from the Postgres resource's **Terminal** in Coolify (`psql
 - **Leave types**: Leave Management → **Leave types** → **Add leave type** (name, annual quota, monthly credit,
   carry-forward, paid, who it's for). It's on as soon as it's saved, and every employee it applies to sees it on
   Leaves. The switch on its card turns it off: no new requests, while its history, balances and pending requests stay.
-  A type with requests can't be deleted; turn it off instead. Menstrual Leave is built in and its rules are fixed.
-- **Balances**: credit accrues monthly up to the annual quota. Days are only deducted on approval. Pending days are held,
-  so they can't be asked for twice. Sundays and holidays (Leave Management → Holidays) aren't leave days.
+  A type with requests can't be deleted; turn it off instead. Paid Leave and Menstrual Leave are built in and their
+  rules are fixed.
+- **Paid Leave** (everyone, whatever their gender): 1 day is credited on the 1st of every month, from the month someone
+  joined (their date of joining in Teams). Unused days carry to the next month, up to 12 a year, and lapse on
+  31 December; January starts again with 1 day. Only days already credited can be requested.
+- **How credits are written**: one row per person and month in `leave_credits` (a unique key, so a month is never
+  credited twice). The `leave-credit` job runs every night at 00:05 India time and once when the worker starts, and
+  every Leave page and leave action catches up first, so a missed night never leaves a balance short. Each run that
+  credits anything is in the audit log ("Paid Leave credited for …", module Leave). Last year's rows stay as history.
+  ```sql
+  -- This year's credits per person (should equal the months so far, or fewer for someone who joined this year)
+  SELECT u.name, count(*) FROM leave_credits c JOIN users u ON u.id = c.user_id
+  WHERE c.month LIKE to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY') || '-%' GROUP BY u.name ORDER BY u.name;
+  ```
+- **Balances**: other types accrue monthly up to their annual quota. Days are only deducted on approval; a rejected or
+  cancelled request takes nothing. Pending days are held, so they can't be asked for twice. Sundays and holidays
+  (Leave Management → Holidays) aren't leave days.
+- **Cancelling**: employees cancel their own request on Leaves while it's pending, or approved leave before its first
+  day; the days go back into their balance and the approvers are emailed. Leave that has begun can't be cancelled there.
 - **Emails**: approvers are emailed every new request; the employee is emailed the decision with the approver's
   remarks. If an email still fails after its last retry, the person who sent it (the employee who applied, or the
   approver who decided) gets a bell notice to tell them another way, and it's in the audit log (module Leave).

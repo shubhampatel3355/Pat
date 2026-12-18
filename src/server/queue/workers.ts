@@ -4,6 +4,8 @@ import { db } from "../db";
 import { sendMail, type MailAttachment } from "../email/mailer";
 import { errorText, logger } from "../logger";
 import { purgeRateLimits } from "../rate-limit";
+import { ensureLeaveCredits } from "../services/leave";
+import { isoDateIST } from "@/lib/dates";
 import { getBoss, QUEUES, type AttachmentSpec, type EmailJob, type ReminderJob } from "./index";
 
 type AttachmentResolver = (spec: AttachmentSpec) => Promise<MailAttachment>;
@@ -60,6 +62,11 @@ export async function emailUndelivered(job: EmailJob, err: unknown) {
   }
 }
 
+async function creditPaidLeave() {
+  const credited = await ensureLeaveCredits(db, isoDateIST());
+  logger.info({ credited }, "paid leave credited");
+}
+
 async function maintenance() {
   const purged = await purgeRateLimits(24);
   const tokens = await db.authToken.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 7 * 86_400_000) } } });
@@ -109,5 +116,10 @@ async function runWorkers(): Promise<void> {
   await boss.work<ReminderJob>(QUEUES.reminder, { batchSize: 1 }, logged<ReminderJob>(QUEUES.reminder, async (data) => reminderHandler?.(data)));
   await boss.work(QUEUES.maintenance, async () => maintenance());
   await boss.schedule(QUEUES.maintenance, "0 3 * * *", {}, { tz: "Asia/Kolkata" });
+  // Paid Leave: just after midnight every night (IST). The 1st's run credits the new month (and on 1 January, the new
+  // year starts from 1 day); other nights catch up new joiners or a night the app was down. Once at start too.
+  await boss.work(QUEUES.leaveCredit, logged(QUEUES.leaveCredit, async () => creditPaidLeave()));
+  await boss.schedule(QUEUES.leaveCredit, "5 0 * * *", {}, { tz: "Asia/Kolkata" });
+  await boss.send(QUEUES.leaveCredit, {}, { singletonKey: "leave-credit-start", singletonSeconds: 60 });
   logger.info("job workers started");
 }

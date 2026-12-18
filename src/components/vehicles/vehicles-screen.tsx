@@ -11,6 +11,7 @@ import type { CabRowDto, PersonOption } from "@/server/services/vehicles";
 import { Avatar, EmptyState, StatusPill } from "../ui/bits";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
+import { DateField, TimeField } from "../ui/date-time-field";
 import { FIELD_ON_BLUE, FormError, inputClass, LABEL_ON_BLUE } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Page, PageHeader, SectionTitle } from "../ui/page";
@@ -128,11 +129,11 @@ export function VehiclesScreen({ rows, stats, people, places, me, today, default
           <div className="grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_ON_BLUE}>Date</span>
-              <input type="date" min={today} value={form.pickupDate} onChange={(e) => set("pickupDate", e.target.value)} className={FIELD_ON_BLUE} />
+              <DateField min={today} value={form.pickupDate} onChange={(v) => set("pickupDate", v)} className={FIELD_ON_BLUE} tone="onBlue" />
             </label>
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_ON_BLUE}>Time</span>
-              <input type="time" value={form.pickupTime} onChange={(e) => set("pickupTime", e.target.value)} className={FIELD_ON_BLUE} />
+              <TimeField value={form.pickupTime} onChange={(v) => set("pickupTime", v)} className={FIELD_ON_BLUE} tone="onBlue" />
             </label>
           </div>
 

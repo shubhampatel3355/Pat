@@ -2,9 +2,13 @@
  * Leave Management rules, shared by the page (live previews) and the server actions (the checks that count).
  *
  * - A leave day is any day in the range except Sundays and company holidays.
- * - Balances accrue monthly: min(annual quota, monthly credit × months so far this year), plus what carried in
- *   from last year for carry-forward types. A balance only goes down when leave is approved; days waiting for a
- *   decision are held, so they can't be asked for twice.
+ * - Paid Leave (code PAID) is for everyone: 1 day is credited on the 1st of each month (from the month someone joins),
+ *   recorded in leave_credits. Unused days carry from month to month, 12 a year at most, and lapse on 31 December:
+ *   a year's balance is that year's credits less the days approved in it.
+ * - Other types accrue monthly: min(annual quota, monthly credit × months so far this year), plus what carried in
+ *   from last year for carry-forward types.
+ * - A balance only goes down when leave is approved; days waiting for a decision are held, so they can't be asked
+ *   for twice. Rejected and cancelled requests count for nothing.
  * - Menstrual Leave (code MENSTRUAL) is 1 paid day a calendar month, for women only: it's taken one day at a time in
  *   the current month, unused days lapse at month end (12 a year at most, none carried), it needs no reason, and
  *   approvers only ever see it as "Menstrual Leave".
@@ -12,8 +16,11 @@
 import { addDaysIso, formatDate } from "./dates";
 
 export type Gender = "FEMALE" | "MALE";
-export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type LeaveStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 
+export const PAID_CODE = "PAID";
+export const PAID_RULE =
+  "For everyone: 1 day is credited on the 1st of every month. Unused days carry to the next month, up to 12 a year, and lapse on 31 December; January starts again with 1.";
 export const MENSTRUAL_CODE = "MENSTRUAL";
 export const MENSTRUAL_RULE =
   "Paid, 1 day credited per month and taken one day at a time in that month. Unused days lapse at month end and do not carry into the next year. Approvers see this only as “Menstrual Leave”.";
@@ -27,7 +34,11 @@ export const LEAVE_STATUS: Record<LeaveStatus, { label: string; color: string }>
   PENDING: { label: "Pending", color: "#F5B73B" },
   APPROVED: { label: "Approved", color: "#3E9B52" },
   REJECTED: { label: "Rejected", color: "#8A8A90" },
+  CANCELLED: { label: "Cancelled", color: "#B9B9BE" },
 };
+
+/** Requests that hold their dates and count against a balance (rejected and cancelled ones don't). */
+export const isLive = (status: LeaveStatus) => status === "PENDING" || status === "APPROVED";
 
 export const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
 
@@ -45,6 +56,15 @@ export interface LeaveTypeRule {
   active: boolean;
 }
 
+/** Paid Leave credited to someone for a month. */
+export interface LeaveCredit {
+  userId: string;
+  typeId: string;
+  /** "YYYY-MM" */
+  month: string;
+  days: number;
+}
+
 export interface LeaveSpan {
   id?: string;
   userId: string;
@@ -55,12 +75,17 @@ export interface LeaveSpan {
 }
 
 export const isMenstrual = (t: { code: string | null } | null | undefined) => t?.code === MENSTRUAL_CODE;
+export const isPaidLeave = (t: { code: string | null } | null | undefined) => t?.code === PAID_CODE;
 
 export const isSunday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay() === 0;
 
 /** "3" or "1.5": days are whole, quotas and credits can be halves. */
 export const fmtDays = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 export const dayWord = (n: number) => `${fmtDays(n)} ${n === 1 ? "day" : "days"}`;
+
+/** What an approver can do when a balance is too low to approve: Paid Leave's rules are fixed, so only time adds more. */
+export const shortfallAdvice = (t: { code: string | null; credit: number }) =>
+  isPaidLeave(t) ? `Reject it: Paid Leave builds up by ${dayWord(t.credit)} a month.` : "Reject it, or raise the leave type's quota first.";
 
 /** The leave days in a range: every day except Sundays and holidays. Empty when the range is backwards. */
 export function leaveDays(from: string, to: string, holidays: ReadonlySet<string>): string[] {
@@ -86,6 +111,24 @@ export interface Balance {
   unit: "this month" | "this year";
 }
 
+/** The Paid Leave summary on someone's Leaves page. */
+export interface PaidLeaveSummary {
+  /** Credited this year less the days approved: what can still be taken (pending days not yet deducted). */
+  available: number;
+  /** Days in pending requests, held against `available`. */
+  held: number;
+  /** Of `available`, what built up in earlier months of this year (this month's credit is used last). */
+  carried: number;
+  /** Days of approved Paid Leave this year. */
+  taken: number;
+  /** Credited so far this year. */
+  credited: number;
+  /** Credited for this month (0 before it's credited, or before someone joins). */
+  thisMonth: number;
+  /** The most a year can credit. */
+  quota: number;
+}
+
 /** Everyone's leave, with the counting rules: what's been taken, what's on hold and what's left. */
 export class LeaveBook {
   private readonly days = new Map<LeaveSpan, string[]>();
@@ -96,6 +139,7 @@ export class LeaveBook {
     readonly spans: readonly LeaveSpan[],
     readonly holidays: ReadonlySet<string>,
     readonly today: string,
+    readonly credits: readonly LeaveCredit[] = [],
   ) {
     this.year = Number(today.slice(0, 4));
     this.month = today.slice(0, 7);
@@ -126,6 +170,13 @@ export class LeaveBook {
     return this.count("PENDING", userId, typeId, prefix);
   }
 
+  /** Paid Leave credited to someone in months starting with `prefix` ("2026" or "2026-12"). */
+  credited(userId: string, typeId: string, prefix: string): number {
+    let n = 0;
+    for (const c of this.credits) if (c.userId === userId && c.typeId === typeId && c.month.startsWith(prefix)) n += c.days;
+    return n;
+  }
+
   /** Unused days carried into `year` (carry-forward types only), counted from the year the type was added. */
   carryIn(type: LeaveTypeRule, userId: string, year: number): number {
     if (!type.carry) return 0;
@@ -138,6 +189,10 @@ export class LeaveBook {
   balance(type: LeaveTypeRule, userId: string, ym = this.month): Balance {
     if (isMenstrual(type)) return { left: Math.max(0, type.credit - this.taken(userId, type.id, ym)), of: type.credit, unit: "this month" };
     const year = Number(ym.slice(0, 4));
+    if (isPaidLeave(type)) {
+      const of = this.credited(userId, type.id, String(year));
+      return { left: of - this.taken(userId, type.id, String(year)), of, unit: "this year" };
+    }
     const months = ym === this.month ? Number(ym.slice(5, 7)) : 12;
     const of = Math.min(type.quota, type.credit * months) + this.carryIn(type, userId, year);
     return { left: of - this.taken(userId, type.id, String(year)), of, unit: "this year" };
@@ -148,6 +203,16 @@ export class LeaveBook {
     const b = this.balance(type, userId, isMenstrual(type) ? ym : this.month);
     const held = this.held(userId, type.id, isMenstrual(type) ? ym : String(this.year));
     return { left: Math.max(0, b.left - held), of: b.of, held, unit: b.unit };
+  }
+
+  /** Paid Leave at a glance, this year. Leave uses the oldest days first, so this month's credit is the last to go. */
+  paidSummary(type: LeaveTypeRule, userId: string): PaidLeaveSummary {
+    const year = String(this.year);
+    const credited = this.credited(userId, type.id, year);
+    const taken = this.taken(userId, type.id, year);
+    const available = credited - taken;
+    const thisMonth = this.credited(userId, type.id, this.month);
+    return { available, held: this.held(userId, type.id, year), carried: Math.max(0, available - thisMonth), taken, credited, thisMonth, quota: type.quota };
   }
 
   /** The last day on or before today someone was on approved leave, or "". */
@@ -195,7 +260,7 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
   if (d.from.slice(0, 4) !== year || d.to.slice(0, 4) !== year) return `Choose dates within ${year}`;
   const days = leaveDays(d.from, d.to, book.holidays).length;
   if (!days) return "The selected dates fall only on Sundays or holidays";
-  if (book.spans.some((s) => s.userId === d.employee.id && s.status !== "REJECTED" && s.from <= d.to && s.to >= d.from)) {
+  if (book.spans.some((s) => s.userId === d.employee.id && isLive(s.status) && s.from <= d.to && s.to >= d.from)) {
     return self ? "You already have leave on those dates" : `${d.employee.name} already has leave on those dates`;
   }
   if (isMenstrual(t)) {
@@ -211,6 +276,35 @@ export function requestProblem(d: RequestDraft, book: LeaveBook, by: FiledBy = "
   if (days > left) return held ? `Only ${dayWord(left)} of ${t.name} left to request: ${dayWord(held)} ${held === 1 ? "is" : "are"} waiting for approval` : `Only ${dayWord(left)} of ${t.name} left`;
   if (!self && !d.reason.trim()) return "Add a short reason";
   return null;
+}
+
+/**
+ * Whether someone can still cancel their request: while it's pending, or before approved leave begins (`today` is
+ * before its first day). Their balance gets the days back.
+ */
+export const canCancel = (r: { status: LeaveStatus; from: string }, today: string) => r.status === "PENDING" || (r.status === "APPROVED" && r.from > today);
+
+/**
+ * The Paid Leave credits due by `today`: for each person, one credit for every month of this year from the month they
+ * joined (January if earlier, or not recorded), up to this month, never more than the annual quota in a year.
+ * Writing them is idempotent (one row per person and month), so this can run as often as wanted.
+ */
+export function dueCredits(people: readonly { id: string; joinedOn: string | null }[], type: LeaveTypeRule, today: string): LeaveCredit[] {
+  const year = today.slice(0, 4);
+  const thisMonth = Number(today.slice(5, 7));
+  const out: LeaveCredit[] = [];
+  for (const p of people) {
+    if (p.joinedOn && p.joinedOn > today) continue;
+    const first = p.joinedOn && p.joinedOn.slice(0, 4) === year ? Number(p.joinedOn.slice(5, 7)) : 1;
+    let total = 0;
+    for (let m = first; m <= thisMonth; m++) {
+      const days = Math.min(type.credit, type.quota - total);
+      if (days <= 0) break;
+      total += days;
+      out.push({ userId: p.id, typeId: type.id, month: `${year}-${String(m).padStart(2, "0")}`, days });
+    }
+  }
+  return out;
 }
 
 /**

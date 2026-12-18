@@ -3,8 +3,9 @@
 import { refresh } from "./refresh";
 import { ok } from "@/lib/action-result";
 import { dateToIso, formatDate, isoDateIST, isoToDate } from "@/lib/dates";
-import { dayWord, type FiledBy, fmtDays, formatRange, isMenstrual, LEAVE_PALETTE, LeaveBook, leaveDays, type LeaveTypeRule, requestProblem } from "@/lib/leave";
+import { canCancel, dayWord, type FiledBy, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_PALETTE, LeaveBook, leaveDays, type LeaveTypeRule, requestProblem, shortfallAdvice } from "@/lib/leave";
 import {
+  cancelLeaveInputSchema,
   holidayImportSchema,
   holidayInputSchema,
   idInputSchema,
@@ -24,7 +25,7 @@ import { can, type SessionUser } from "../policy";
 import type { RequestMeta } from "../request";
 import { enqueue, QUEUES } from "../queue";
 import { notify } from "../services/notify";
-import { LEAVE_PEOPLE, leaveApprovers, typeRule } from "../services/leave";
+import { ensureLeaveCredits, LEAVE_PEOPLE, leaveApprovers, typeRule } from "../services/leave";
 import { defineAction, UserError } from "./define";
 
 const manage = (user: SessionUser) => can(user, "manage", { type: "leave" });
@@ -36,21 +37,30 @@ async function holidaySet(tx: Tx | typeof db): Promise<Set<string>> {
   return new Set(rows.map((h) => dateToIso(h.date)));
 }
 
-/** Someone's leave, counted under the rules (balances, overlaps). Lock their row first when about to change it. */
+/**
+ * Someone's leave, counted under the rules (balances, overlaps), with their Paid Leave credited up to today. Lock
+ * their row first when about to change it.
+ */
 async function bookFor(tx: Tx, userId: string, today: string) {
-  const spans = await tx.leaveRequest.findMany({ where: { userId }, select: { id: true, userId: true, typeId: true, fromDate: true, toDate: true, status: true } });
+  await ensureLeaveCredits(tx, today);
+  const [spans, credits] = await Promise.all([
+    tx.leaveRequest.findMany({ where: { userId }, select: { id: true, userId: true, typeId: true, fromDate: true, toDate: true, status: true } }),
+    tx.leaveCredit.findMany({ where: { userId, month: { startsWith: today.slice(0, 4) } } }),
+  ]);
   return new LeaveBook(
     spans.map((s) => ({ id: s.id, userId: s.userId, typeId: s.typeId, from: dateToIso(s.fromDate), to: dateToIso(s.toDate), status: s.status })),
     await holidaySet(tx),
     today,
+    credits.map((c) => ({ userId: c.userId, typeId: c.typeId, month: c.month, days: Number(c.days) })),
   );
 }
 
 /** The month whose balance a request counts against: its own month for Menstrual Leave; otherwise this year as of now, or all of an earlier year. */
 const balanceMonth = (type: LeaveTypeRule, from: string, book: LeaveBook) => (isMenstrual(type) ? from.slice(0, 7) : from.slice(0, 4) === String(book.year) ? book.month : `${from.slice(0, 4)}-12`);
 
-/** "8 of 12 days of Casual Leave left this year". */
-const balanceLine = (type: LeaveTypeRule, b: { left: number; of: number; unit: string }) => `${fmtDays(b.left)} of ${dayWord(b.of)} of ${type.name} left ${b.unit}`;
+/** "8 of 12 days of Casual Leave left this year"; for Paid Leave, "8 days of Paid Leave available (12 credited so far this year)". */
+const balanceLine = (type: LeaveTypeRule, b: { left: number; of: number; unit: string }) =>
+  isPaidLeave(type) ? `${dayWord(b.left)} of ${type.name} available (${fmtDays(b.of)} credited so far this year)` : `${fmtDays(b.left)} of ${dayWord(b.of)} of ${type.name} left ${b.unit}`;
 
 interface FileInput {
   userId: string;
@@ -194,6 +204,7 @@ export const decideLeaveAction = defineAction({
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${found.userId}::uuid FOR UPDATE`;
       const request = await tx.leaveRequest.findUnique({ where: { id: input.id }, include: { user: { select: { id: true, name: true, email: true } }, type: true } });
       if (!request) throw new UserError("That request no longer exists");
+      if (request.status === "CANCELLED") throw new UserError(`${request.user.name} cancelled this request, so there's nothing to decide`);
       if (request.status !== "PENDING") throw new UserError("Already decided. This request is closed.");
       if (request.userId === user.id) throw new UserError("You cannot decide your own request");
 
@@ -205,7 +216,7 @@ export const decideLeaveAction = defineAction({
       const days = leaveDays(from, to, book.holidays).length;
       const before = book.balance(type, request.userId, balanceMonth(type, from, book));
       if (approved && days > before.left) {
-        throw new UserError(`${request.user.name} has only ${dayWord(Math.max(0, before.left))} of ${type.name} left ${before.unit}, so approving ${dayWord(days)} would take it below zero. Reject it, or raise the leave type's quota first.`);
+        throw new UserError(`${request.user.name} has only ${dayWord(Math.max(0, before.left))} of ${type.name} left ${before.unit}, so approving ${dayWord(days)} would take it below zero. ${shortfallAdvice(type)}`);
       }
       const after = approved ? { ...before, left: before.left - days } : before;
 
@@ -259,6 +270,81 @@ export const decideLeaveAction = defineAction({
     });
     refresh();
     return ok(`Leave ${word} · ${done.name} has been emailed`);
+  },
+});
+
+/**
+ * An employee cancels their own request: while it's pending, or before approved leave begins. Nothing was deducted
+ * for a pending request; approved days go back into the balance. The approvers are emailed (and told in the app).
+ */
+export const cancelLeaveAction = defineAction({
+  schema: cancelLeaveInputSchema,
+  authorize: (user) => can(user, "create", { type: "leave", userId: user.id }),
+  handler: async ({ user, input, meta }) => {
+    const today = isoDateIST();
+    const done = await db.$transaction(async (tx) => {
+      // The same lock as filing and deciding: a cancellation and a decision on it can't cross.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR UPDATE`;
+      const request = await tx.leaveRequest.findUnique({ where: { id: input.id }, include: { type: true, decidedBy: { select: { name: true } } } });
+      if (!request || request.userId !== user.id) throw new UserError("That request no longer exists");
+      const from = dateToIso(request.fromDate);
+      const to = dateToIso(request.toDate);
+      if (request.status === "CANCELLED") throw new UserError("This request is already cancelled");
+      if (!canCancel({ status: request.status, from }, today)) {
+        throw new UserError(request.status === "REJECTED" ? "This request was rejected, so there's nothing to cancel" : "This leave has already begun, so it can't be cancelled here. Ask an approver.");
+      }
+      const wasApproved = request.status === "APPROVED";
+      const changed = await tx.leaveRequest.updateMany({
+        where: { id: request.id, status: request.status },
+        data: { status: "CANCELLED", decidedById: user.id, decidedAt: new Date() },
+      });
+      if (!changed.count) throw new UserError("This request changed just now. Refresh and try again.");
+      const type = typeRule(request.type);
+      const range = formatRange(from, to);
+      const book = await bookFor(tx, user.id, today);
+      const days = leaveDays(from, to, book.holidays).length;
+      await writeAudit(tx, {
+        actor: user,
+        module: "Leave",
+        action: "update",
+        text: `${user.name} cancelled their ${type.name} · ${range}, ${dayWord(days)}${wasApproved ? " (it was approved)" : ""}`,
+        entityType: "LeaveRequest",
+        entityId: request.id,
+        before: { status: request.status },
+        after: { status: "CANCELLED" },
+        meta,
+        visibility: "PRIVATE",
+        subjectUserIds: [user.id],
+      });
+      const approvers = (await leaveApprovers(tx)).filter((a) => a.id !== user.id);
+      await notify(tx, approvers.map((a) => a.id), { kind: "leave", text: `${user.name} cancelled their ${type.name} · ${range}`, href: "/leave" }, user.id);
+      const after = book.balance(type, user.id, balanceMonth(type, from, book));
+      const lines = [
+        `${user.name} has cancelled their ${type.name} for ${range} (${dayWord(days)}).`,
+        wasApproved
+          ? `It was approved${request.decidedBy ? ` by ${request.decidedBy.name}` : ""}; the ${dayWord(days)} ${days === 1 ? "goes" : "go"} back into their balance.`
+          : "It was waiting for approval, so there's nothing to decide now.",
+        ...(isMenstrual(type) ? [] : [`Balance: ${balanceLine(type, after)}.`]),
+      ];
+      for (const a of approvers) {
+        const mail = documentEmail({ greetingName: firstName(a.name), heading: `${user.name} cancelled their leave`, lines, cta: { label: "Open Leave Management", url: appUrl("/leave") } });
+        await enqueue(
+          QUEUES.email,
+          {
+            to: a.email,
+            subject: `Leave cancelled: ${user.name} · ${type.name}`,
+            html: mail.html,
+            text: mail.text,
+            audit: { module: "Leave", entityType: "LeaveRequest", entityId: request.id },
+            failNotice: { userId: user.id, text: `We couldn't email ${a.name} that you cancelled your ${type.name} (${range}). Let them know another way.`, href: "/leaves" },
+          },
+          { tx },
+        );
+      }
+      return { typeName: type.name, range, emailed: approvers.length, wasApproved, days };
+    });
+    refresh();
+    return ok(`${done.typeName} cancelled · ${done.wasApproved ? `${dayWord(done.days)} back in your balance · ` : ""}${emailedTo(done.emailed)}`);
   },
 });
 

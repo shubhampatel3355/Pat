@@ -6,7 +6,6 @@ import { fmtDays, MONTH_NAMES } from "@/lib/leave";
 import type { LeaveData } from "@/server/services/leave";
 import { useLive, useRefreshOnChange } from "../shell/live";
 import { Button } from "../ui/button";
-import { cn } from "../ui/cn";
 import { Icon } from "../ui/icon";
 import { Page, PageHeader } from "../ui/page";
 import { Segmented } from "../ui/segmented";
@@ -16,6 +15,7 @@ import { LeaveReport } from "./leave-report";
 import { type LeaveFilter, LeaveRequests } from "./leave-requests";
 import { HolidaysTab, LeaveTypesTab } from "./leave-setup";
 import { uniquePeople, useLeaveModel } from "./model";
+import { SummaryCards } from "./summary-cards";
 
 type Tab = "req" | "who" | "cal" | "hol" | "types";
 
@@ -85,17 +85,7 @@ export function LeaveScreen({ data, me }: { data: LeaveData; me: string }) {
         }
       />
 
-      <section aria-label="Leave summary" className="pm-stagger grid grid-cols-[repeat(auto-fit,minmax(min(100%,190px),1fr))] gap-2">
-        {cards.map((c) => (
-          <div key={c.k} className={cn("flex min-h-28 flex-col gap-1.5 rounded-[20px] p-4", c.blue ? "bg-blue-hero text-white shadow-blue" : "bg-card shadow-raised")}>
-            <span className="text-[13px] font-medium">{c.k}</span>
-            <span className="text-4xl font-light leading-10 tracking-[-.02em]">{c.v}</span>
-            <span className={cn("line-clamp-2 text-xs", c.blue ? "text-white/88" : "text-muted")} title={c.sub}>
-              {c.sub}
-            </span>
-          </div>
-        ))}
-      </section>
+      <SummaryCards label="Leave summary" cards={cards} />
 
       <Segmented label="Leave sections" options={tabs} value={tab} onChange={setTab} className="pm-scroll max-w-full overflow-x-auto overflow-y-hidden" />
 

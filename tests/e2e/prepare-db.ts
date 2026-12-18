@@ -55,9 +55,12 @@ async function main() {
     await prisma.$executeRaw`DELETE FROM achievements WHERE meta = 'E2E test deal'`;
     // Tasks made by followups-tasks.spec.ts (their comments go with them).
     await prisma.$executeRaw`DELETE FROM tasks WHERE title LIKE 'E2E %'`;
-    // Leave Management starts empty: only the built-in Menstrual Leave, no holidays, nobody's gender or department.
+    // Leave Management starts empty: only the built-in Paid and Menstrual Leave (both on), no Paid Leave credited yet (the
+    // first page or the leave-credit job credits it), no holidays, nobody's gender or department.
     await prisma.$executeRaw`DELETE FROM leave_requests`;
+    await prisma.$executeRaw`DELETE FROM leave_credits`;
     await prisma.$executeRaw`DELETE FROM leave_types WHERE code IS NULL`;
+    await prisma.$executeRaw`UPDATE leave_types SET active = true WHERE code IS NOT NULL`;
     await prisma.$executeRaw`DELETE FROM holidays`;
     await prisma.$executeRaw`UPDATE users SET gender = NULL, department = NULL`;
     console.log(`E2E database ${dbName} ready`);

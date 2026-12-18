@@ -19,27 +19,58 @@ function useOverlayRoot(): HTMLElement | null {
   );
 }
 
-/** Open dialogs, oldest first: only the topmost one reacts to Escape and traps Tab (e.g. a confirm over a drawer). */
-const openDialogs: symbol[] = [];
+/**
+ * Open layers, oldest first: dialogs, and the date and time pickers that open over them. Only the topmost layer reacts
+ * to Escape (a picker closes before the drawer it's in); only the topmost dialog traps Tab (e.g. a confirm over a drawer).
+ */
+const layers: { token: symbol; dialog: boolean }[] = [];
+const topLayer = () => layers[layers.length - 1]?.token;
+const topDialog = () => layers.findLast((l) => l.dialog)?.token;
+
+/**
+ * For a popover over the page or a dialog (the date and time pickers): Escape closes it, and only it, while it's open.
+ * `onKey` sees every other key first-hand too, e.g. Tab to close it.
+ */
+export function usePopoverLayer(open: boolean, onEscape: () => void, onKey?: (e: KeyboardEvent) => void) {
+  useEffect(() => {
+    if (!open) return;
+    const token = Symbol("popover");
+    layers.push({ token, dialog: false });
+    const handle = (e: KeyboardEvent) => {
+      if (topLayer() !== token) return;
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onEscape();
+        return;
+      }
+      onKey?.(e);
+    };
+    document.addEventListener("keydown", handle, true);
+    return () => {
+      layers.splice(layers.findIndex((l) => l.token === token), 1);
+      document.removeEventListener("keydown", handle, true);
+    };
+  }, [open, onEscape, onKey]);
+}
 
 function useDialogBehaviour(open: boolean, onClose: () => void, panel: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     if (!open) return;
     const token = Symbol("dialog");
-    openDialogs.push(token);
+    layers.push({ token, dialog: true });
     const previous = document.activeElement as HTMLElement | null;
     const el = panel.current;
     const first = el?.querySelector<HTMLElement>("[data-autofocus]") ?? el?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? el)?.focus({ preventScroll: true });
 
     const onKey = (e: KeyboardEvent) => {
-      if (openDialogs[openDialogs.length - 1] !== token) return;
       if (e.key === "Escape") {
+        if (topLayer() !== token) return;
         e.stopPropagation();
         onClose();
         return;
       }
-      if (e.key !== "Tab" || !el) return;
+      if (e.key !== "Tab" || !el || topDialog() !== token) return;
       const items = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => n.offsetParent !== null);
       if (!items.length) return;
       const firstItem = items[0]!;
@@ -54,7 +85,7 @@ function useDialogBehaviour(open: boolean, onClose: () => void, panel: React.Ref
     };
     document.addEventListener("keydown", onKey, true);
     return () => {
-      openDialogs.splice(openDialogs.indexOf(token), 1);
+      layers.splice(layers.findIndex((l) => l.token === token), 1);
       document.removeEventListener("keydown", onKey, true);
       previous?.focus?.({ preventScroll: true });
     };

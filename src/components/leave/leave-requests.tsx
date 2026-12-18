@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { formatDate } from "@/lib/dates";
-import { dayWord, fmtDays, formatRange, isMenstrual, LEAVE_STATUS, type LeaveStatus } from "@/lib/leave";
+import { dayWord, fmtDays, formatRange, isMenstrual, isPaidLeave, LEAVE_STATUS, type LeaveStatus, shortfallAdvice } from "@/lib/leave";
 import { decideLeaveAction } from "@/server/actions/leave";
 import type { LeaveRequestDto, LeaveTypeDto } from "@/server/services/leave";
 import { Avatar, EmptyState, StatusPill } from "../ui/bits";
@@ -21,6 +21,7 @@ const FILTERS: { value: LeaveFilter; label: string }[] = [
   { value: "PENDING", label: "Pending" },
   { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
+  { value: "CANCELLED", label: "Cancelled" },
   { value: "ALL", label: "All" },
 ];
 
@@ -163,7 +164,7 @@ export function LeaveRequests({
               {r.status !== "PENDING" && (
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs text-muted">
-                    {r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : `${st.label} by ${r.decidedBy ?? "—"}`}
+                    {r.status === "APPROVED" && !r.decidedBy ? "Approved automatically" : r.status === "CANCELLED" ? `Cancelled by ${e.name}` : `${st.label} by ${r.decidedBy ?? "—"}`}
                     {r.decidedAt ? ` · ${r.decidedAt}` : ""}
                   </span>
                   {r.remarks ? <span className="break-words text-[13px] leading-[19px]">Remarks: {r.remarks}</span> : r.status === "REJECTED" && <span className="text-xs text-muted">No remarks given</span>}
@@ -197,11 +198,14 @@ export function LeaveRequests({
         {review?.approve &&
           (review.after < 0 ? (
             <span role="alert" className="rounded-[14px] bg-chip-2 px-3 py-2.5 text-[13px] leading-[19px] text-danger">
-              {review.e.name} has only {dayWord(Math.max(0, review.bal.left))} of {review.t.name} left {review.bal.unit}, so this can&apos;t be approved. Reject it, or raise the leave type&apos;s quota first.
+              {review.e.name} has only {dayWord(Math.max(0, review.bal.left))} of {review.t.name} left {review.bal.unit}, so this can&apos;t be approved. {shortfallAdvice(review.t)}
             </span>
           ) : (
             <span className="rounded-[14px] bg-primary-tint px-3 py-2.5 text-[13px] leading-[19px]">
-              After approval: {fmtDays(review.after)} of {fmtDays(review.bal.of)} days of {review.t.name} left {review.bal.unit}
+              After approval:{" "}
+              {isPaidLeave(review.t)
+                ? `${dayWord(review.after)} of Paid Leave available (${fmtDays(review.bal.of)} credited so far this year)`
+                : `${fmtDays(review.after)} of ${dayWord(review.bal.of)} of ${review.t.name} left ${review.bal.unit}`}
             </span>
           ))}
         <label className="flex flex-col gap-1.5">

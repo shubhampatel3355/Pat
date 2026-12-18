@@ -1,7 +1,8 @@
 import "server-only";
 import type { LeaveRequest as LeaveRequestRow, LeaveType as LeaveTypeRow, Role } from "@/generated/prisma/client";
 import { dateToIso, formatDateTime, isoDateIST } from "@/lib/dates";
-import type { Gender, LeaveStatus, LeaveTypeRule } from "@/lib/leave";
+import { dueCredits, type Gender, type LeaveCredit, type LeaveStatus, type LeaveTypeRule, MONTH_NAMES, PAID_CODE } from "@/lib/leave";
+import { writeAudit } from "../audit";
 import { initialsOf } from "../auth/session";
 import { db, type Tx } from "../db";
 import { permissionsForRole } from "../policy/permissions";
@@ -54,6 +55,8 @@ export interface LeaveData {
   types: LeaveTypeDto[];
   holidays: HolidayDto[];
   requests: LeaveRequestDto[];
+  /** Paid Leave credited this year. */
+  credits: LeaveCredit[];
 }
 
 /** "Partner" for owners without a title, otherwise the person's title (as on Vehicle Management). */
@@ -74,12 +77,58 @@ export const typeRule = (t: LeaveTypeRow): LeaveTypeRule => ({
   active: t.active,
 });
 
-/** Built-in Menstrual Leave first, then the rest in the order they were added. */
-export const LEAVE_TYPE_ORDER = [{ code: { sort: "asc" as const, nulls: "last" as const } }, { createdAt: "asc" as const }];
+/** Paid Leave first, then Menstrual Leave, then the rest in the order they were added (sortTypes). */
+export const LEAVE_TYPE_ORDER = [{ createdAt: "asc" as const }];
+const rank = (code: string | null) => (code === PAID_CODE ? 0 : code ? 1 : 2);
+export const sortTypes = <T extends { code: string | null }>(types: T[]): T[] => types.sort((a, b) => rank(a.code) - rank(b.code));
+
+/**
+ * Credits Paid Leave that's due and not yet written: this year's months up to today's, for everyone whose leave is
+ * managed here (from the month they joined). Run by the nightly leave-credit job, and before leave is shown or
+ * changed, so a missed night never leaves a balance short. One row per person and month, so it never credits twice.
+ * Returns how many months it credited.
+ */
+export async function ensureLeaveCredits(tx: Tx | typeof db = db, today = isoDateIST()): Promise<number> {
+  const type = await tx.leaveType.findUnique({ where: { code: PAID_CODE } });
+  if (!type) return 0;
+  // In id order, so two catch-ups at once insert in the same order and wait for each other instead of deadlocking.
+  const people = await tx.user.findMany({ where: LEAVE_PEOPLE, orderBy: { id: "asc" }, select: { id: true, dateOfJoining: true } });
+  const due = dueCredits(
+    people.map((p) => ({ id: p.id, joinedOn: p.dateOfJoining ? dateToIso(p.dateOfJoining) : null })),
+    typeRule(type),
+    today,
+  );
+  if (!due.length) return 0;
+  const have = await tx.leaveCredit.findMany({ where: { typeId: type.id, month: { startsWith: today.slice(0, 4) } }, select: { userId: true, month: true } });
+  const known = new Set(have.map((c) => `${c.userId}|${c.month}`));
+  const missing = due.filter((c) => !known.has(`${c.userId}|${c.month}`));
+  if (!missing.length) return 0;
+  const { count } = await tx.leaveCredit.createMany({ data: missing.map((c) => ({ userId: c.userId, typeId: c.typeId, month: c.month, days: c.days })), skipDuplicates: true });
+  if (count) {
+    const months = [...new Set(missing.map((c) => c.month))].sort();
+    const name = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+    const span = months.length === 1 ? name(months[0]!) : `${name(months[0]!)} – ${name(months[months.length - 1]!)}`;
+    const heads = new Set(missing.map((c) => c.userId)).size;
+    const days = missing.reduce((n, c) => n + c.days, 0);
+    const lapsed = today.slice(5, 7) === "01" ? `. Unused ${type.name} from ${Number(today.slice(0, 4)) - 1} lapsed on 31 Dec` : "";
+    await writeAudit(tx, {
+      actor: null,
+      module: "Leave",
+      action: "create",
+      text: `${type.name} credited for ${span}: ${days} day${days === 1 ? "" : "s"} for ${heads} ${heads === 1 ? "person" : "people"}${lapsed}`,
+      entityType: "LeaveType",
+      entityId: type.id,
+    });
+  }
+  return count;
+}
+
+const creditDto = (c: { userId: string; typeId: string; month: string; days: unknown }): LeaveCredit => ({ userId: c.userId, typeId: c.typeId, month: c.month, days: Number(c.days) });
 
 /** Everything the Leave Management page shows. Approvers see all of it. */
 export async function leaveData(today = isoDateIST()): Promise<LeaveData> {
-  const [people, types, holidays, requests] = await Promise.all([
+  await ensureLeaveCredits(db, today);
+  const [people, types, holidays, requests, credits] = await Promise.all([
     db.user.findMany({
       where: LEAVE_PEOPLE,
       orderBy: { name: "asc" },
@@ -92,13 +141,15 @@ export async function leaveData(today = isoDateIST()): Promise<LeaveData> {
       orderBy: { createdAt: "desc" },
       include: { createdBy: { select: { name: true } }, decidedBy: { select: { name: true } } },
     }),
+    db.leaveCredit.findMany({ where: { month: { startsWith: today.slice(0, 4) }, user: LEAVE_PEOPLE } }),
   ]);
   return {
     today,
     employees: people.map((u) => ({ id: u.id, name: u.name, initials: initialsOf(u.name), title: roleLabel(u), email: u.email, gender: u.gender, department: u.department })),
-    types: types.map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: t._count.requests > 0 })),
+    types: sortTypes(types.map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: t._count.requests > 0 }))),
     holidays: holidays.map((h) => ({ id: h.id, date: dateToIso(h.date), name: h.name, source: h.source })),
     requests: requests.map(requestDto),
+    credits: credits.map(creditDto),
   };
 }
 
@@ -135,31 +186,38 @@ export interface MyLeaveData {
   holidays: HolidayDto[];
   /** Their own requests, newest first. */
   requests: LeaveRequestDto[];
+  /** Their Paid Leave credited this year. */
+  credits: LeaveCredit[];
 }
 
 /** One person's own leave (Leaves, the Employee View): their balances, the types open to them and their history. */
 export async function myLeaveData(userId: string, today = isoDateIST()): Promise<MyLeaveData | null> {
   const me = await db.user.findFirst({ where: { id: userId, ...LEAVE_PEOPLE }, select: { id: true, name: true, gender: true } });
   if (!me) return null;
-  const [types, holidays, requests] = await Promise.all([
+  await ensureLeaveCredits(db, today);
+  const [types, holidays, requests, credits] = await Promise.all([
     db.leaveType.findMany({ orderBy: LEAVE_TYPE_ORDER }),
     db.holiday.findMany({ orderBy: { date: "asc" } }),
     db.leaveRequest.findMany({ where: { userId: me.id }, orderBy: { createdAt: "desc" }, include: { createdBy: { select: { name: true } }, decidedBy: { select: { name: true } } } }),
+    db.leaveCredit.findMany({ where: { userId: me.id, month: { startsWith: today.slice(0, 4) } } }),
   ]);
   return {
     today,
     me,
-    types: types
-      .map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: false, open: t.active && (!t.gender || t.gender === me.gender) }))
-      .filter((t) => t.open || requests.some((r) => r.typeId === t.id)),
+    types: sortTypes(
+      types
+        .map((t) => ({ ...typeRule(t), paid: t.paid, color: t.color, used: false, open: t.active && (!t.gender || t.gender === me.gender) }))
+        .filter((t) => t.open || requests.some((r) => r.typeId === t.id)),
+    ),
     holidays: holidays.map((h) => ({ id: h.id, date: dateToIso(h.date), name: h.name, source: h.source })),
     requests: requests.map(requestDto),
+    credits: credits.map(creditDto),
   };
 }
 
 /**
- * Changes whenever anything someone's leave page shows changes: the requests they see (everyone's for approvers,
- * their own otherwise), the leave types and the holidays. Rides on the shell's live snapshot, so an open Leave
+ * Changes whenever anything someone's leave page shows changes: the requests and Paid Leave credits they see
+ * (everyone's for approvers, their own otherwise), the leave types and the holidays. Rides on the shell's live snapshot, so an open Leave
  * Management or Leaves page refreshes itself when the other side acts.
  */
 export async function leaveStamp(userId: string, everyone: boolean): Promise<string> {
@@ -167,6 +225,7 @@ export async function leaveStamp(userId: string, everyone: boolean): Promise<str
     SELECT concat_ws('|',
       (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM leave_requests WHERE ${everyone}::boolean OR user_id = ${userId}::uuid),
       (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM leave_types),
-      (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM holidays)) AS stamp`;
+      (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM holidays),
+      (SELECT count(*) FROM leave_credits WHERE ${everyone}::boolean OR user_id = ${userId}::uuid)) AS stamp`;
   return rows[0]?.stamp ?? "";
 }
